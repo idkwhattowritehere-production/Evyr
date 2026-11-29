@@ -1,0 +1,1024 @@
+package ui
+
+import (
+	"fmt"
+	"io"
+	"math/rand"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/config"
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/player"
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
+)
+
+type viewKind int
+
+const (
+	viewHome viewKind = iota
+	viewArtists
+	viewPlaylists
+	viewSearch
+	viewAlbumDetail
+)
+
+type repeatMode int
+
+const (
+	repeatOff repeatMode = iota
+	repeatAll
+	repeatOne
+)
+
+type App struct {
+	prog    *tea.Program
+	cfg     *config.Config
+	client  *subsonic.Client
+	player  *player.Player
+	initErr error
+
+	width  int
+	height int
+
+	showLogin   bool
+	login       loginForm
+	connecting  bool
+	bootingDone bool
+
+	view         viewKind
+	prevView     viewKind
+	albumsKind   string
+	focusSide    bool
+	sideCursor   int
+	albums       []subsonic.Album
+	albumCursor  int
+	albumScroll  int
+	artists      []subsonic.Artist
+	artistCursor int
+	artistScroll int
+	playlists    []subsonic.Playlist
+	plCursor     int
+	plScroll     int
+	songs        []subsonic.Song
+	songCursor   int
+	songScroll   int
+	detailAlbum  *subsonic.Album
+	detailKind   string
+
+	search      textinput.Model
+	searchTyped bool
+	searchPane  int
+
+	queue    []subsonic.Song
+	queuePos int
+
+	current  *subsonic.Song
+	paused   bool
+	position time.Duration
+	duration time.Duration
+	shuffle  bool
+	repeat   repeatMode
+	volume   int
+
+	covers       map[string]string
+	coverPending map[string]bool
+
+	token      int
+	spinner    int
+	status     string
+	statusAt   time.Time
+	prevVolume int
+	quitting   bool
+}
+
+func NewApp(cfg *config.Config, client *subsonic.Client, pl *player.Player, initErr error) *App {
+	in := textinput.New()
+	in.Placeholder = "Search songs, albums, artists…"
+	in.Prompt = "Search ▸ "
+	a := &App{
+		cfg:          cfg,
+		client:       client,
+		player:       pl,
+		initErr:      initErr,
+		showLogin:    client == nil,
+		login:        newLogin(cfgURL(cfg), cfgUser(cfg)),
+		search:       in,
+		volume:       80,
+		covers:       map[string]string{},
+		coverPending: map[string]bool{},
+		width:        100,
+		height:       30,
+	}
+	if cfg != nil {
+		if cfg.Volume > 0 && cfg.Volume <= 100 {
+			a.volume = cfg.Volume
+		}
+	}
+	if pl != nil {
+		pl.SetVolume(float64(a.volume) / 100)
+	}
+	return a
+}
+
+func cfgURL(c *config.Config) string {
+	if c == nil {
+		return ""
+	}
+	return c.ServerURL
+}
+func cfgUser(c *config.Config) string {
+	if c == nil {
+		return ""
+	}
+	return c.Username
+}
+
+func (a *App) SetProgram(p *tea.Program) {
+	a.prog = p
+	if a.player != nil {
+		a.player.SetOnEnd(func() {
+			p.Send(trackEndedMsg{})
+		})
+	}
+}
+
+func (a *App) Init() tea.Cmd {
+	if a.showLogin {
+		return tea.Batch(tickCmd(), textinput.Blink)
+	}
+	a.connecting = true
+	return tea.Batch(tickCmd(), a.pingCmd())
+}
+
+func tickCmd() tea.Cmd {
+	return tea.Tick(250*time.Millisecond, func(t time.Time) tea.Msg {
+		return tickMsg(t)
+	})
+}
+
+type tickMsg time.Time
+type pingMsg struct{ err error }
+type errMsg struct{ err error }
+type albumsMsg struct {
+	albums []subsonic.Album
+	kind   string
+	token  int
+}
+type albumDetailMsg struct {
+	album *subsonic.Album
+	songs []subsonic.Song
+	token int
+}
+type artistsMsg struct{ artists []subsonic.Artist }
+type playlistsMsg struct{ playlists []subsonic.Playlist }
+type playlistDetailMsg struct {
+	pl    *subsonic.Playlist
+	songs []subsonic.Song
+	token int
+}
+type searchMsg struct {
+	artists []subsonic.Artist
+	albums  []subsonic.Album
+	songs   []subsonic.Song
+	token   int
+}
+type coverMsg struct {
+	key string
+	art string
+}
+type trackEndedMsg struct{}
+
+func (a *App) pingCmd() tea.Cmd {
+	client := a.client
+	return func() tea.Msg {
+		return pingMsg{err: client.Ping()}
+	}
+}
+
+func (a *App) setStatus(format string, args ...interface{}) {
+	a.status = fmt.Sprintf(format, args...)
+	a.statusAt = time.Now()
+}
+
+func (a *App) connectClient(url, user, pass string) tea.Cmd {
+	a.connecting = true
+	a.login.err = ""
+	return func() tea.Msg {
+		cl := subsonic.New(url, user, pass)
+		if err := cl.Ping(); err != nil {
+			return errMsg{fmt.Errorf("connect failed: %w", err)}
+		}
+		cfg := &config.Config{ServerURL: url, Username: user, Password: pass, Volume: a.volume}
+		if err := config.Save(cfg); err != nil {
+			return errMsg{fmt.Errorf("cannot save config: %w", err)}
+		}
+		return pingMsg{}
+	}
+}
+
+func (a *App) onConnected() tea.Cmd {
+	a.showLogin = false
+	a.connecting = false
+	a.bootingDone = true
+	a.view = viewHome
+	a.status = ""
+	return tea.Batch(a.loadHomeCmd(), a.loadArtistsCmd(), a.loadPlaylistsCmd())
+}
+
+func (a *App) loadHomeCmd() tea.Cmd {
+	token := a.token
+	client := a.client
+	kind := "newest"
+	return func() tea.Msg {
+		albums, err := client.GetAlbumList2("newest", 60, 0)
+		if err != nil {
+			return errMsg{err}
+		}
+		return albumsMsg{albums: albums, kind: kind, token: token}
+	}
+}
+
+func (a *App) loadArtistAlbumsCmd(id, name string) tea.Cmd {
+	token := a.token
+	client := a.client
+	kind := "artist:" + id
+	return func() tea.Msg {
+		ar, albums, err := client.GetArtist(id)
+		if err != nil {
+			return errMsg{err}
+		}
+		if ar == nil {
+			ar = &subsonic.Artist{ID: id, Name: name}
+		}
+		return albumsMsg{albums: albums, kind: kind, token: token}
+	}
+}
+
+func (a *App) loadAlbumDetailCmd(id string) tea.Cmd {
+	token := a.token
+	client := a.client
+	return func() tea.Msg {
+		al, songs, err := client.GetAlbum(id)
+		if err != nil {
+			return errMsg{err}
+		}
+		return albumDetailMsg{album: al, songs: songs, token: token}
+	}
+}
+
+func (a *App) loadArtistsCmd() tea.Cmd {
+	client := a.client
+	return func() tea.Msg {
+		list, err := client.GetArtists()
+		if err != nil {
+			return errMsg{err}
+		}
+		return artistsMsg{artists: list}
+	}
+}
+
+func (a *App) loadPlaylistsCmd() tea.Cmd {
+	client := a.client
+	return func() tea.Msg {
+		list, err := client.GetPlaylists()
+		if err != nil {
+			return errMsg{err}
+		}
+		return playlistsMsg{playlists: list}
+	}
+}
+
+func (a *App) loadPlaylistCmd(id string) tea.Cmd {
+	token := a.token
+	client := a.client
+	return func() tea.Msg {
+		pl, songs, err := client.GetPlaylist(id)
+		if err != nil {
+			return errMsg{err}
+		}
+		return playlistDetailMsg{pl: pl, songs: songs, token: token}
+	}
+}
+
+func (a *App) searchCmd(q string) tea.Cmd {
+	token := a.token
+	client := a.client
+	return func() tea.Msg {
+		ar, al, so, err := client.Search3(q)
+		if err != nil {
+			return errMsg{err}
+		}
+		return searchMsg{artists: ar, albums: al, songs: so, token: token}
+	}
+}
+
+func (a *App) coverCmd(key string, size int, cols int) tea.Cmd {
+	client := a.client
+	return func() tea.Msg {
+		data, _, err := client.FetchImage(key, size)
+		if err != nil {
+			return coverMsg{key: key, art: ""}
+		}
+		art, ok := renderCover(data, cols)
+		if !ok {
+			return coverMsg{key: key, art: ""}
+		}
+		return coverMsg{key: key, art: art}
+	}
+}
+
+func (a *App) ensureCovers(keys []string, size, cols int) tea.Cmd {
+	var cmds []tea.Cmd
+	for _, k := range keys {
+		if k == "" || a.covers[k] != "" || a.coverPending[k] {
+			continue
+		}
+		a.coverPending[k] = true
+		cmds = append(cmds, a.coverCmd(k, size, cols))
+	}
+	if len(cmds) == 0 {
+		return nil
+	}
+	return tea.Batch(cmds...)
+}
+
+func (a *App) openStreamOpener(song *subsonic.Song) player.StreamOpener {
+	client := a.client
+	return func(offsetSeconds int) (io.ReadCloser, error) {
+		u, err := client.StreamURL(song.ID, offsetSeconds)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := http.Get(u)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != http.StatusOK {
+			resp.Body.Close()
+			return nil, fmt.Errorf("stream HTTP %d", resp.StatusCode)
+		}
+		return resp.Body, nil
+	}
+}
+
+func (a *App) playQueue(index int) tea.Cmd {
+	if len(a.queue) == 0 || a.player == nil || a.client == nil {
+		return nil
+	}
+	if index < 0 || index >= len(a.queue) {
+		return nil
+	}
+	a.queuePos = index
+	song := a.queue[index]
+	a.current = &song
+	a.duration = time.Duration(song.Duration) * time.Second
+	a.position = 0
+	a.paused = false
+	opener := a.openStreamOpener(&song)
+	if err := a.player.Play(opener, 0); err != nil {
+		a.setStatus("Playback error: %v", err)
+		return nil
+	}
+	client := a.client
+	id := song.ID
+	go func() {
+		_ = client.Scrobble(id)
+	}()
+	return nil
+}
+
+func (a *App) next(auto bool) tea.Cmd {
+	if len(a.queue) == 0 {
+		return nil
+	}
+	if auto && a.repeat == repeatOne {
+		return a.playQueue(a.queuePos)
+	}
+	nextPos := a.queuePos + 1
+	if nextPos >= len(a.queue) {
+		if a.repeat == repeatAll {
+			nextPos = 0
+		} else {
+			if auto {
+				a.paused = false
+				a.position = 0
+			}
+			return nil
+		}
+	}
+	return a.playQueue(nextPos)
+}
+
+func (a *App) prev() tea.Cmd {
+	if len(a.queue) == 0 {
+		return nil
+	}
+	if a.player.Position() > 3*time.Second {
+		return a.playQueue(a.queuePos)
+	}
+	prevPos := a.queuePos - 1
+	if prevPos < 0 {
+		if a.repeat == repeatAll {
+			prevPos = len(a.queue) - 1
+		} else {
+			prevPos = 0
+		}
+	}
+	return a.playQueue(prevPos)
+}
+
+func (a *App) seek(delta time.Duration) tea.Cmd {
+	if a.current == nil || a.player == nil {
+		return nil
+	}
+	pos := a.player.Position() + delta
+	if pos < 0 {
+		pos = 0
+	}
+	if a.duration > 0 && pos > a.duration {
+		pos = a.duration
+	}
+	a.position = pos
+	opener := a.openStreamOpener(a.current)
+	if err := a.player.Play(opener, pos); err != nil {
+		a.setStatus("Seek failed: %v", err)
+	}
+	return nil
+}
+
+func (a *App) toggleShuffle() {
+	a.shuffle = !a.shuffle
+	if len(a.queue) < 3 {
+		a.setStatus("Shuffle %s", onOff(a.shuffle))
+		return
+	}
+	cur := a.queue[a.queuePos]
+	rest := make([]subsonic.Song, 0, len(a.queue)-a.queuePos-1)
+	rest = append(rest, a.queue[a.queuePos+1:]...)
+	if a.shuffle {
+		rand.Shuffle(len(rest), func(i, j int) {
+			rest[i], rest[j] = rest[j], rest[i]
+		})
+	}
+	queue := append([]subsonic.Song{cur}, rest...)
+	a.queue = queue
+	a.queuePos = 0
+	a.setStatus("Shuffle %s", onOff(a.shuffle))
+}
+
+func onOff(b bool) string {
+	if b {
+		return "on"
+	}
+	return "off"
+}
+
+func (a *App) setVolume(delta int) tea.Cmd {
+	a.volume += delta
+	if a.volume > 100 {
+		a.volume = 100
+	}
+	if a.volume < 0 {
+		a.volume = 0
+	}
+	if a.player != nil {
+		a.player.SetVolume(float64(a.volume) / 100)
+	}
+	if a.cfg != nil {
+		a.cfg.Volume = a.volume
+		_ = config.Save(a.cfg)
+	}
+	a.setStatus("Volume %d%%", a.volume)
+	return nil
+}
+
+func (a *App) togglePause() {
+	if a.player == nil || a.current == nil {
+		return
+	}
+	a.paused = a.player.Toggle()
+}
+
+func (a *App) playFromList() tea.Cmd {
+	switch a.view {
+	case viewAlbumDetail:
+		if len(a.songs) == 0 {
+			return nil
+		}
+		start := a.songCursor
+		q := append([]subsonic.Song{}, a.songs[start:]...)
+		if a.repeat == repeatAll {
+			q = append(q, a.songs[:start]...)
+		}
+		a.queue = q
+		a.queuePos = 0
+		return a.playQueue(0)
+	case viewSearch:
+		if len(a.songs) == 0 {
+			return nil
+		}
+		if a.songCursor < len(a.songs) {
+			q := append([]subsonic.Song{}, a.songs[a.songCursor:]...)
+			a.queue = q
+			a.queuePos = 0
+			return a.playQueue(0)
+		}
+	}
+	return nil
+}
+
+func (a *App) switchView(v viewKind) tea.Cmd {
+	if a.view != v {
+		a.prevView = a.view
+	}
+	a.view = v
+	a.focusSide = false
+	a.token++
+	switch v {
+	case viewHome:
+		a.albumCursor, a.albumScroll = 0, 0
+		if a.albumsKind != "newest" || len(a.albums) == 0 {
+			return a.loadHomeCmd()
+		}
+	case viewArtists:
+		a.artistCursor, a.artistScroll = 0, 0
+		if len(a.artists) == 0 {
+			return a.loadArtistsCmd()
+		}
+	case viewPlaylists:
+		a.plCursor, a.plScroll = 0, 0
+		if len(a.playlists) == 0 {
+			return a.loadPlaylistsCmd()
+		}
+	case viewSearch:
+		a.search.Focus()
+		a.searchTyped = true
+		return textinput.Blink
+	}
+	return nil
+}
+
+func (a *App) openSidebarItem() tea.Cmd {
+	switch a.sideCursor {
+	case 0:
+		return a.switchView(viewHome)
+	case 1:
+		return a.switchView(viewArtists)
+	case 2:
+		return a.switchView(viewPlaylists)
+	case 3:
+		return a.switchView(viewSearch)
+	}
+	return nil
+}
+
+func (a *App) openAlbum() tea.Cmd {
+	if a.albumCursor >= len(a.albums) {
+		return nil
+	}
+	al := a.albums[a.albumCursor]
+	a.token++
+	a.prevView = a.view
+	a.view = viewAlbumDetail
+	a.detailKind = "album"
+	a.songCursor, a.songScroll = 0, 0
+	return a.loadAlbumDetailCmd(al.ID)
+}
+
+func (a *App) openPlaylist() tea.Cmd {
+	if a.plCursor >= len(a.playlists) {
+		return nil
+	}
+	pl := a.playlists[a.plCursor]
+	a.token++
+	a.prevView = a.view
+	a.view = viewAlbumDetail
+	a.detailKind = "playlist"
+	a.songCursor, a.songScroll = 0, 0
+	return a.loadPlaylistCmd(pl.ID)
+}
+
+func (a *App) goBack() tea.Cmd {
+	if a.searchTyped && a.view == viewSearch && a.search.Focused() {
+		a.search.Blur()
+		a.searchTyped = false
+		return nil
+	}
+	var cmd tea.Cmd
+	if a.view == viewAlbumDetail {
+		a.token++
+		a.view = a.prevView
+		a.songs = nil
+		a.detailAlbum = nil
+		if a.view == viewSearch {
+			a.search.Focus()
+			a.searchTyped = true
+			return textinput.Blink
+		}
+		if a.view == viewHome && a.albumsKind != "newest" {
+			cmd = a.loadHomeCmd()
+		}
+	}
+	return cmd
+}
+
+func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	switch m := msg.(type) {
+	case tea.WindowSizeMsg:
+		a.width, a.height = m.Width, m.Height
+		return a, nil
+
+	case tickMsg:
+		a.spinner++
+		if a.player != nil {
+			a.position = a.player.Position()
+		}
+		if a.status != "" && time.Since(a.statusAt) > 3*time.Second {
+			a.status = ""
+		}
+		return a, tickCmd()
+
+	case pingMsg:
+		if m.err != nil {
+			if a.connecting && a.cfg != nil && a.login.inputs[fieldURL].Value() == "" {
+				a.login.inputs[fieldURL].SetValue(a.cfg.ServerURL)
+				a.login.inputs[fieldUser].SetValue(a.cfg.Username)
+			}
+			a.login.err = m.err.Error()
+			a.showLogin = true
+			a.connecting = false
+			return a, nil
+		}
+		if a.login.submit {
+			a.cfg = &config.Config{
+				ServerURL: a.login.inputs[fieldURL].Value(),
+				Username:  a.login.inputs[fieldUser].Value(),
+				Password:  a.login.inputs[fieldPass].Value(),
+				Volume:    a.volume,
+			}
+			a.client = subsonic.New(a.cfg.ServerURL, a.cfg.Username, a.cfg.Password)
+			return a, a.onConnected()
+		}
+		if a.client == nil {
+			return a, nil
+		}
+		if a.connecting {
+			return a, a.onConnected()
+		}
+		return a, nil
+
+	case errMsg:
+		if a.login.submit {
+			a.login.err = m.err.Error()
+			a.login.submit = false
+			a.connecting = false
+			return a, nil
+		}
+		a.connecting = false
+		a.setStatus("✗ %v", m.err)
+		return a, nil
+
+	case albumsMsg:
+		if m.token != a.token {
+			return a, nil
+		}
+		a.albums = m.albums
+		a.albumsKind = m.kind
+		a.albumCursor, a.albumScroll = 0, 0
+		var keys []string
+		for _, al := range a.albums {
+			keys = append(keys, al.CoverArt)
+		}
+		return a, a.ensureCovers(keys, 300, tileWidth)
+
+	case albumDetailMsg:
+		if m.token != a.token {
+			return a, nil
+		}
+		a.detailAlbum = m.album
+		a.songs = m.songs
+		a.songCursor, a.songScroll = 0, 0
+		var cmd tea.Cmd
+		if m.album != nil && m.album.CoverArt != "" {
+			cmd = a.ensureCovers([]string{m.album.CoverArt}, 300, tileWidth)
+		}
+		return a, cmd
+
+	case artistsMsg:
+		a.artists = m.artists
+		return a, nil
+
+	case playlistsMsg:
+		a.playlists = m.playlists
+		return a, nil
+
+	case playlistDetailMsg:
+		if m.token != a.token {
+			return a, nil
+		}
+		a.detailAlbum = &subsonic.Album{ID: m.pl.ID, Title: m.pl.Name, Artist: fmt.Sprintf("%d songs", m.pl.SongCount)}
+		a.songs = m.songs
+		a.songCursor, a.songScroll = 0, 0
+		return a, nil
+
+	case searchMsg:
+		if m.token != a.token {
+			return a, nil
+		}
+		a.albums = m.albums
+		a.albumsKind = "search"
+		a.artists = m.artists
+		a.songs = m.songs
+		a.songCursor, a.songScroll = 0, 0
+		a.albumCursor, a.albumScroll = 0, 0
+		a.artistCursor = 0
+		a.searchPane = 0
+		return a, nil
+
+	case coverMsg:
+		a.coverPending[m.key] = false
+		if m.art != "" {
+			a.covers[m.key] = m.art
+		}
+		return a, nil
+
+	case trackEndedMsg:
+		return a, a.next(true)
+
+	case tea.KeyMsg:
+		return a.handleKey(m)
+	}
+	return a, nil
+}
+
+func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	key := msg.String()
+
+	if a.showLogin {
+		if key == "ctrl+c" {
+			a.quitting = true
+			return a, tea.Quit
+		}
+		var handled bool
+		var cmd tea.Cmd
+		a.login, cmd, handled = a.login.update(msg)
+		if !handled {
+			return a, cmd
+		}
+		if a.login.submit {
+			url, user, pass := a.login.values()
+			a.login.err = ""
+			return a, a.connectClient(url, user, pass)
+		}
+		return a, cmd
+	}
+
+	if a.searchTyped && a.view == viewSearch && a.search.Focused() {
+		switch key {
+		case "esc":
+			a.search.Blur()
+			a.searchTyped = false
+			return a, nil
+		case "enter":
+			q := strings.TrimSpace(a.search.Value())
+			if q == "" {
+				return a, nil
+			}
+			a.token++
+			return a, a.searchCmd(q)
+		case "tab":
+			a.search.Blur()
+			a.searchTyped = false
+			return a, nil
+		}
+		var cmd tea.Cmd
+		a.search, cmd = a.search.Update(msg)
+		return a, cmd
+	}
+
+	switch key {
+	case "ctrl+c", "q":
+		a.quitting = true
+		return a, tea.Quit
+	case "?":
+		a.status = "tab sidebar · 1-4 views · enter play/open · space pause · n/p next/prev · ,/. seek · +/- volume · s shuffle · r repeat · / search · esc back"
+		a.statusAt = time.Now()
+		return a, nil
+	case "tab", "shift+tab":
+		a.focusSide = !a.focusSide
+		return a, nil
+	case "1":
+		return a, a.switchView(viewHome)
+	case "2":
+		return a, a.switchView(viewArtists)
+	case "3":
+		return a, a.switchView(viewPlaylists)
+	case "4":
+		return a, a.switchView(viewSearch)
+	case "/":
+		return a, a.switchView(viewSearch)
+	case "+", "=":
+		return a, a.setVolume(5)
+	case "-":
+		return a, a.setVolume(-5)
+	case "m":
+		if a.volume > 0 {
+			a.prevVolume = a.volume
+			a.volume = 0
+		} else {
+			a.volume = a.prevVolume
+		}
+		if a.player != nil {
+			a.player.SetVolume(float64(a.volume) / 100)
+		}
+		a.setStatus("Volume %d%%", a.volume)
+		return a, nil
+	case " ":
+		a.togglePause()
+		return a, nil
+	case "n":
+		return a, a.next(false)
+	case "p":
+		return a, a.prev()
+	case "s":
+		a.toggleShuffle()
+		return a, nil
+	case "r":
+		a.repeat = (a.repeat + 1) % 3
+		a.setStatus("Repeat %s", []string{"off", "all", "one"}[a.repeat])
+		return a, nil
+	case ",":
+		return a, a.seek(-5 * time.Second)
+	case ".":
+		return a, a.seek(5 * time.Second)
+	}
+
+	if a.focusSide {
+		switch key {
+		case "up", "k":
+			if a.sideCursor > 0 {
+				a.sideCursor--
+			}
+		case "down", "j":
+			if a.sideCursor < 3 {
+				a.sideCursor++
+			}
+		case "enter", "l", "right":
+			return a, a.openSidebarItem()
+		}
+		return a, nil
+	}
+
+	switch a.view {
+	case viewHome:
+		return a, a.handleGridKey(key)
+	case viewSearch:
+		return a, a.handleSearchKey(key)
+	case viewArtists:
+		return a, a.handleArtistKey(key)
+	case viewPlaylists:
+		return a, a.handlePlaylistKey(key)
+	case viewAlbumDetail:
+		return a, a.handleSongKey(key)
+	}
+	return a, nil
+}
+
+func (a *App) handleGridKey(key string) tea.Cmd {
+	cols := a.gridCols()
+	if cols < 1 {
+		cols = 1
+	}
+	switch key {
+	case "up", "k":
+		if a.albumCursor >= cols {
+			a.albumCursor -= cols
+		}
+	case "down", "j":
+		if a.albumCursor+cols < len(a.albums) {
+			a.albumCursor += cols
+		}
+	case "left", "h":
+		if a.albumCursor > 0 {
+			a.albumCursor--
+		}
+	case "right", "l":
+		if a.albumCursor < len(a.albums)-1 {
+			a.albumCursor++
+		}
+	case "enter":
+		return a.openAlbum()
+	case "esc":
+		return a.goBack()
+	}
+	return nil
+}
+
+func (a *App) handleSearchKey(key string) tea.Cmd {
+	if a.searchPane == 0 {
+		switch key {
+		case "up", "k":
+			if a.songCursor > 0 {
+				a.songCursor--
+			}
+		case "down", "j":
+			if a.songCursor < len(a.songs)-1 {
+				a.songCursor++
+			} else if len(a.albums) > 0 {
+				a.searchPane = 1
+			}
+		case "enter":
+			return a.playFromList()
+		case "esc":
+			return a.goBack()
+		}
+		return nil
+	}
+	cmd := a.handleGridKey(key)
+	if key == "up" || key == "k" {
+		if a.albumCursor < a.gridCols() {
+			if len(a.songs) > 0 {
+				a.searchPane = 0
+				a.songCursor = len(a.songs) - 1
+				return nil
+			}
+		}
+	}
+	return cmd
+}
+
+func (a *App) handleArtistKey(key string) tea.Cmd {
+	switch key {
+	case "up", "k":
+		if a.artistCursor > 0 {
+			a.artistCursor--
+		}
+	case "down", "j":
+		if a.artistCursor < len(a.artists)-1 {
+			a.artistCursor++
+		}
+	case "enter", "l", "right":
+		if a.artistCursor < len(a.artists) {
+			ar := a.artists[a.artistCursor]
+			a.token++
+			a.albumCursor, a.albumScroll = 0, 0
+			a.view = viewAlbumDetail
+			a.detailKind = "artist"
+			a.detailAlbum = &subsonic.Album{Title: ar.Name, Artist: fmt.Sprintf("%d albums", ar.AlbumCount)}
+			return a.loadArtistAlbumsCmd(ar.ID, ar.Name)
+		}
+	case "esc":
+		return a.goBack()
+	}
+	return nil
+}
+
+func (a *App) handlePlaylistKey(key string) tea.Cmd {
+	switch key {
+	case "up", "k":
+		if a.plCursor > 0 {
+			a.plCursor--
+		}
+	case "down", "j":
+		if a.plCursor < len(a.playlists)-1 {
+			a.plCursor++
+		}
+	case "enter", "l", "right":
+		return a.openPlaylist()
+	case "esc":
+		return a.goBack()
+	}
+	return nil
+}
+
+func (a *App) handleSongKey(key string) tea.Cmd {
+	switch key {
+	case "up", "k":
+		if a.songCursor > 0 {
+			a.songCursor--
+		}
+	case "down", "j":
+		if a.songCursor < len(a.songs)-1 {
+			a.songCursor++
+		}
+	case "enter":
+		return a.playFromList()
+	case "esc":
+		return a.goBack()
+	}
+	return nil
+}
+
+func (a *App) gridCols() int {
+	tileW := tileWidth
+	avail := a.width - sidebarWidth - 6
+	cols := avail / (tileW + 3)
+	if cols < 1 {
+		cols = 1
+	}
+	return cols
+}

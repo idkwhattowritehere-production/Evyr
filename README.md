@@ -1,0 +1,70 @@
+# ♫ Navidrome TUI
+
+A Spotify-like terminal user interface client for [Navidrome](https://www.navidrome.org)
+(and any Subsonic-compatible server: Airsonic, Gonic, etc.).
+
+![demo](https://img.shields.io/badge/Go-1.22+-00ADD8?logo=go) ![tui](https://img.shields.io/badge/UI-Bubble_Tea-FF69B4)
+
+## Features
+
+- **Connect by URL** — paste your Navidrome server link, username and password on first run (saved to `~/.config/navidrome-tui/config.json`)
+- **Spotify-style layout** — sidebar navigation, album grid with **cover art rendered in truecolor**, track lists, and an always-visible player bar
+- **Playback** — native audio output (no external players required), pause/resume, next/prev, seek, software volume, shuffle and repeat (off/all/one)
+- **Streaming with transcoding** — streams mp3 (`format=mp3`, 320 kbps) so any source format works; seeking uses server-side `timeOffset`
+- **Library browsing** — Recently added albums, artists, playlists, full-text search (songs + albums)
+- **Scrobbling** — plays are submitted to the server
+
+## Install
+
+Requires Go 1.22+ and a C compiler (gcc/clang) — audio uses bundled miniaudio via cgo.
+
+```bash
+go install github.com/idkwhattowritehere-production/navidrome-tui@latest
+```
+
+or build from source:
+
+```bash
+make build && ./navidrome-tui
+```
+
+Linux audio output uses ALSA; on minimal systems install `libasound2-dev` (Debian/Ubuntu)
+or `alsa-lib-devel` (Fedora) before building.
+
+## Usage
+
+Run `navidrome-tui`, then:
+
+1. Paste your server URL (e.g. `http://navidrome.local:4533`), username and password
+2. Press `enter` to connect
+
+### Keys
+
+| Key | Action |
+|---|---|
+| `1`–`4`, `tab` | Switch view / focus sidebar |
+| `↑` `↓` `←` `→` | Navigate |
+| `enter` | Play track / open album or playlist |
+| `space` | Play / pause |
+| `n` / `p` | Next / previous track |
+| `,` / `.` | Seek −5s / +5s |
+| `+` / `-` / `m` | Volume up / down / mute |
+| `s` / `r` | Shuffle / repeat mode |
+| `/` | Search |
+| `esc` | Back |
+| `?` | Help |
+| `q` | Quit |
+
+## Architecture
+
+```
+main.go                  entry point
+internal/config/         config load/save
+internal/subsonic/       Subsonic API client (auth token+salt, streaming, covers)
+internal/player/         audio engine: miniaudio output + streaming mp3 decode
+internal/ui/             Bubble Tea app: views, cover renderer, login form
+```
+
+## License
+
+MIT

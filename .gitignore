@@ -1,0 +1,4 @@
+navidrome-tui
+*.test
+*.out
+dist/
