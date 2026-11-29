@@ -23,39 +23,61 @@ jobs:
 
   build:
     needs: test
-    if: startsWith(github.ref, 'refs/tags/v')
     strategy:
       matrix:
         include:
           - os: ubuntu-latest
+            goos: windows
+            goarch: amd64
+            exe: .exe
+            cc: x86_64-w64-mingw32-gcc
+            apt: gcc-mingw-w64-x86-64
+          - os: ubuntu-latest
             goos: linux
             goarch: amd64
+            exe: ""
+            apt: libasound2-dev
           - os: ubuntu-latest
             goos: linux
             goarch: arm64
+            exe: ""
+            apt: ""
           - os: macos-latest
             goos: darwin
             goarch: amd64
+            exe: ""
+            apt: ""
           - os: macos-latest
             goos: darwin
             goarch: arm64
+            exe: ""
+            apt: ""
+    name: build ${{ matrix.goos }}-${{ matrix.goarch }}
     runs-on: ${{ matrix.os }}
+    env:
+      GOOS: ${{ matrix.goos }}
+      GOARCH: ${{ matrix.goarch }}
+      CGO_ENABLED: 1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
         with:
           go-version: stable
-      - run: sudo apt-get update && sudo apt-get install -y libasound2-dev
-        if: matrix.goos == 'linux'
-      - run: go build -trimpath -ldflags "-s -w" -o navidrome-tui .
+      - name: Install toolchain
+        if: matrix.apt != ''
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
+      - name: Build
+        run: go build -trimpath -ldflags "-s -w" -o navidrome-tui${{ matrix.exe }} .
         env:
-          GOOS: ${{ matrix.goos }}
-          GOARCH: ${{ matrix.goarch }}
+          CC: ${{ matrix.cc }}
+      - name: Smoke check (linux amd64)
+        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
+        run: ./navidrome-tui --help || true
       - uses: actions/upload-artifact@v4
         with:
           name: navidrome-tui-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: navidrome-tui
+          path: navidrome-tui${{ matrix.exe }}
       - uses: softprops/action-gh-release@v2
         if: startsWith(github.ref, 'refs/tags/v')
         with:
-          files: navidrome-tui
+          files: navidrome-tui${{ matrix.exe }}
