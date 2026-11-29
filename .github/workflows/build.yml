@@ -24,6 +24,7 @@ jobs:
   build:
     needs: test
     strategy:
+      fail-fast: false
       matrix:
         include:
           - os: ubuntu-latest
@@ -37,19 +38,14 @@ jobs:
             goarch: amd64
             exe: ""
             apt: libasound2-dev
-          - os: ubuntu-latest
-            goos: linux
+          - os: macos-latest
+            goos: darwin
             goarch: arm64
             exe: ""
             apt: ""
-          - os: macos-latest
+          - os: macos-13
             goos: darwin
             goarch: amd64
-            exe: ""
-            apt: ""
-          - os: macos-latest
-            goos: darwin
-            goarch: arm64
             exe: ""
             apt: ""
     name: build ${{ matrix.goos }}-${{ matrix.goarch }}
@@ -70,9 +66,6 @@ jobs:
         run: go build -trimpath -ldflags "-s -w" -o navidrome-tui${{ matrix.exe }} .
         env:
           CC: ${{ matrix.cc }}
-      - name: Smoke check (linux amd64)
-        if: matrix.goos == 'linux' && matrix.goarch == 'amd64'
-        run: ./navidrome-tui --help || true
       - uses: actions/upload-artifact@v4
         with:
           name: navidrome-tui-${{ matrix.goos }}-${{ matrix.goarch }}
