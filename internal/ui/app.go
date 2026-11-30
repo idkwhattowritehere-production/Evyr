@@ -5,6 +5,7 @@ import (
 	"io"
 	"math/rand"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -23,8 +24,11 @@ const (
 	viewArtists
 	viewPlaylists
 	viewSearch
+	viewSettings
 	viewAlbumDetail
 )
+
+var navItems = []string{"Home", "Artists", "Playlists", "Search", "Settings"}
 
 type repeatMode int
 
@@ -73,6 +77,11 @@ type App struct {
 	searchTyped bool
 	searchPane  int
 
+	themeIdx    int
+	themeCursor int
+	tileW       int
+	clicks      []click
+
 	queue    []subsonic.Song
 	queuePos int
 
@@ -117,11 +126,39 @@ func NewApp(cfg *config.Config, client *subsonic.Client, pl *player.Player, init
 		if cfg.Volume > 0 && cfg.Volume <= 100 {
 			a.volume = cfg.Volume
 		}
+		a.themeIdx = themeIndex(cfg.Theme)
 	}
+	applyTheme(themes[a.themeIdx])
+	a.tileW = a.computeTileW()
 	if pl != nil {
 		pl.SetVolume(float64(a.volume) / 100)
 	}
 	return a
+}
+
+func setBGCmd(hex string) tea.Cmd {
+	if hex == "" {
+		return nil
+	}
+	return func() tea.Msg {
+		fmt.Fprintf(os.Stdout, "\x1b]11;%s\x1b\\", hex)
+		return nil
+	}
+}
+
+func (a *App) applyThemeIdx(i int) tea.Cmd {
+	if i < 0 || i >= len(themes) {
+		return nil
+	}
+	a.themeIdx = i
+	currentThemeIdx = i
+	applyTheme(themes[i])
+	if a.cfg != nil {
+		a.cfg.Theme = themes[i].Name
+		_ = config.Save(a.cfg)
+	}
+	a.setStatus("Theme: %s", themes[i].Name)
+	return setBGCmd(themes[i].BG)
 }
 
 func cfgURL(c *config.Config) string {
@@ -147,11 +184,12 @@ func (a *App) SetProgram(p *tea.Program) {
 }
 
 func (a *App) Init() tea.Cmd {
+	bg := setBGCmd(themes[a.themeIdx].BG)
 	if a.showLogin {
-		return tea.Batch(tickCmd(), textinput.Blink)
+		return tea.Batch(tickCmd(), textinput.Blink, bg)
 	}
 	a.connecting = true
-	return tea.Batch(tickCmd(), a.pingCmd())
+	return tea.Batch(tickCmd(), a.pingCmd(), bg)
 }
 
 func tickCmd() tea.Cmd {
@@ -558,6 +596,8 @@ func (a *App) switchView(v viewKind) tea.Cmd {
 		a.search.Focus()
 		a.searchTyped = true
 		return textinput.Blink
+	case viewSettings:
+		a.themeCursor = a.themeIdx
 	}
 	return nil
 }
@@ -572,6 +612,8 @@ func (a *App) openSidebarItem() tea.Cmd {
 		return a.switchView(viewPlaylists)
 	case 3:
 		return a.switchView(viewSearch)
+	case 4:
+		return a.switchView(viewSettings)
 	}
 	return nil
 }
@@ -609,6 +651,10 @@ func (a *App) goBack() tea.Cmd {
 		return nil
 	}
 	var cmd tea.Cmd
+	if a.view == viewSettings {
+		a.view = a.prevView
+		return cmd
+	}
 	if a.view == viewAlbumDetail {
 		a.token++
 		a.view = a.prevView
@@ -630,7 +676,11 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch m := msg.(type) {
 	case tea.WindowSizeMsg:
 		a.width, a.height = m.Width, m.Height
+		a.tileW = a.computeTileW()
 		return a, nil
+
+	case tea.MouseMsg:
+		return a.handleMouse(m)
 
 	case tickMsg:
 		a.spinner++
@@ -720,10 +770,14 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.token != a.token {
 			return a, nil
 		}
-		a.detailAlbum = &subsonic.Album{ID: m.pl.ID, Title: m.pl.Name, Artist: fmt.Sprintf("%d songs", m.pl.SongCount)}
+		a.detailAlbum = &subsonic.Album{ID: m.pl.ID, Title: m.pl.Name, Artist: fmt.Sprintf("%d songs", m.pl.SongCount), CoverArt: m.pl.CoverArt}
 		a.songs = m.songs
 		a.songCursor, a.songScroll = 0, 0
-		return a, nil
+		var cmd tea.Cmd
+		if m.pl.CoverArt != "" {
+			cmd = a.ensureCovers([]string{m.pl.CoverArt}, 300, tileWidth)
+		}
+		return a, cmd
 
 	case searchMsg:
 		if m.token != a.token {
@@ -819,6 +873,8 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, a.switchView(viewPlaylists)
 	case "4":
 		return a, a.switchView(viewSearch)
+	case "5", "o":
+		return a, a.switchView(viewSettings)
 	case "/":
 		return a, a.switchView(viewSearch)
 	case "+", "=":
@@ -864,7 +920,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 				a.sideCursor--
 			}
 		case "down", "j":
-			if a.sideCursor < 3 {
+			if a.sideCursor < len(navItems)-1 {
 				a.sideCursor++
 			}
 		case "enter", "l", "right":
@@ -873,17 +929,88 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, nil
 	}
 
+	return a, a.contentKey(key)
+}
+
+func (a *App) contentKey(key string) tea.Cmd {
 	switch a.view {
 	case viewHome:
-		return a, a.handleGridKey(key)
+		return a.handleGridKey(key)
 	case viewSearch:
-		return a, a.handleSearchKey(key)
+		return a.handleSearchKey(key)
 	case viewArtists:
-		return a, a.handleArtistKey(key)
+		return a.handleArtistKey(key)
 	case viewPlaylists:
-		return a, a.handlePlaylistKey(key)
+		return a.handlePlaylistKey(key)
+	case viewSettings:
+		return a.handleSettingsKey(key)
 	case viewAlbumDetail:
-		return a, a.handleSongKey(key)
+		return a.handleSongKey(key)
+	}
+	return nil
+}
+
+func (a *App) handleMouse(m tea.MouseMsg) (tea.Model, tea.Cmd) {
+	if a.showLogin {
+		return a, nil
+	}
+	switch m.Type {
+	case tea.MouseWheelUp:
+		return a, a.contentKey("up")
+	case tea.MouseWheelDown:
+		return a, a.contentKey("down")
+	case tea.MouseLeft:
+		if m.Action != tea.MouseActionPress {
+			return a, nil
+		}
+		for _, c := range a.clicks {
+			if m.X >= c.x0 && m.X < c.x1 && m.Y >= c.y0 && m.Y < c.y1 {
+				return a.dispatchClick(c)
+			}
+		}
+	}
+	return a, nil
+}
+
+func (a *App) dispatchClick(c click) (tea.Model, tea.Cmd) {
+	a.focusSide = false
+	switch c.kind {
+	case ckNav:
+		a.sideCursor = c.idx
+		return a, a.openSidebarItem()
+	case ckAlbum:
+		if a.albumCursor == c.idx {
+			return a, a.openAlbum()
+		}
+		a.albumCursor = c.idx
+	case ckArtist:
+		if a.artistCursor == c.idx {
+			return a, a.openArtist()
+		}
+		a.artistCursor = c.idx
+	case ckPlaylist:
+		if a.plCursor == c.idx {
+			return a, a.openPlaylist()
+		}
+		a.plCursor = c.idx
+	case ckSong:
+		if a.view == viewSearch {
+			a.searchPane = 0
+		}
+		if a.songCursor == c.idx {
+			return a, a.playFromList()
+		}
+		a.songCursor = c.idx
+	case ckBtnPrev:
+		return a, a.prev()
+	case ckBtnPlay:
+		a.togglePause()
+		return a, nil
+	case ckBtnNext:
+		return a, a.next(false)
+	case ckTheme:
+		a.themeCursor = c.idx
+		return a, a.applyThemeIdx(c.idx)
 	}
 	return a, nil
 }
@@ -962,15 +1089,40 @@ func (a *App) handleArtistKey(key string) tea.Cmd {
 			a.artistCursor++
 		}
 	case "enter", "l", "right":
-		if a.artistCursor < len(a.artists) {
-			ar := a.artists[a.artistCursor]
-			a.token++
-			a.albumCursor, a.albumScroll = 0, 0
-			a.view = viewAlbumDetail
-			a.detailKind = "artist"
-			a.detailAlbum = &subsonic.Album{Title: ar.Name, Artist: fmt.Sprintf("%d albums", ar.AlbumCount)}
-			return a.loadArtistAlbumsCmd(ar.ID, ar.Name)
+		return a.openArtist()
+	case "esc":
+		return a.goBack()
+	}
+	return nil
+}
+
+func (a *App) openArtist() tea.Cmd {
+	if a.artistCursor >= len(a.artists) {
+		return nil
+	}
+	ar := a.artists[a.artistCursor]
+	a.token++
+	a.albumCursor, a.albumScroll = 0, 0
+	a.prevView = a.view
+	a.view = viewAlbumDetail
+	a.detailKind = "artist"
+	a.detailAlbum = &subsonic.Album{Title: ar.Name, Artist: fmt.Sprintf("%d albums", ar.AlbumCount)}
+	a.songCursor, a.songScroll = 0, 0
+	return a.loadArtistAlbumsCmd(ar.ID, ar.Name)
+}
+
+func (a *App) handleSettingsKey(key string) tea.Cmd {
+	switch key {
+	case "up", "k":
+		if a.themeCursor > 0 {
+			a.themeCursor--
 		}
+	case "down", "j":
+		if a.themeCursor < len(themes)-1 {
+			a.themeCursor++
+		}
+	case "enter":
+		return a.applyThemeIdx(a.themeCursor)
 	case "esc":
 		return a.goBack()
 	}
@@ -1011,14 +1163,4 @@ func (a *App) handleSongKey(key string) tea.Cmd {
 		return a.goBack()
 	}
 	return nil
-}
-
-func (a *App) gridCols() int {
-	tileW := tileWidth
-	avail := a.width - sidebarWidth - 6
-	cols := avail / (tileW + 3)
-	if cols < 1 {
-		cols = 1
-	}
-	return cols
 }

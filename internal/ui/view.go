@@ -7,51 +7,66 @@ import (
 	"github.com/charmbracelet/lipgloss"
 )
 
+const sidebarWidth = 22
+
+type clickKind int
+
 const (
-	sidebarWidth = 22
-	tileWidth    = 24
-	barHeight    = 4
+	ckNav clickKind = iota
+	ckAlbum
+	ckArtist
+	ckPlaylist
+	ckSong
+	ckBtnPrev
+	ckBtnPlay
+	ckBtnNext
+	ckTheme
 )
 
-var (
-	accent       = lipgloss.Color("#1DB954")
-	dimColor     = lipgloss.Color("243")
-	dimStyle     = lipgloss.NewStyle().Foreground(dimColor)
-	accentStyle  = lipgloss.NewStyle().Foreground(accent).Bold(true)
-	errorStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#f38ba8"))
-	selectedSty  = lipgloss.NewStyle().Foreground(lipgloss.Color("#0f110f")).Background(accent)
-	titleStyle   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("#ffffff"))
-	headerStyle  = lipgloss.NewStyle().Bold(true).Foreground(accent).MarginBottom(0)
-	playingStyle = lipgloss.NewStyle().Foreground(accent)
-	spinner      = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
-	navItems     = []string{"Home", "Artists", "Playlists", "Search"}
-)
+type click struct {
+	x0, y0, x1, y1 int
+	kind           clickKind
+	idx            int
+}
 
-var placeholderCache = map[string]string{}
+func (a *App) addClick(x0, y0, x1, y1 int, kind clickKind, idx int) {
+	a.clicks = append(a.clicks, click{x0: x0, y0: y0, x1: x1, y1: y1, kind: kind, idx: idx})
+}
 
 func (a *App) View() string {
 	if a.quitting {
 		return ""
 	}
+	a.clicks = nil
+
+	var view string
 	if a.showLogin {
 		if a.connecting && a.login.err == "" && !a.login.submit {
-			return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center,
+			view = lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center,
 				lipgloss.NewStyle().Foreground(accent).Bold(true).Render("♫  Connecting to server "+spinner[a.spinner%len(spinner)]))
+		} else {
+			view = a.login.view(a.width)
 		}
-		return a.login.view(a.width)
+	} else {
+		bodyH := a.height - 4
+		if bodyH < 5 {
+			bodyH = 5
+		}
+		sidebar := a.renderSidebar(bodyH)
+		content := a.renderContent(bodyH)
+		body := lipgloss.JoinHorizontal(lipgloss.Top, sidebar, content)
+		bar := a.renderBar()
+		help := a.renderHelp()
+		view = lipgloss.JoinVertical(lipgloss.Left, body, bar, help)
 	}
 
-	bodyH := a.height - barHeight - 1
-	if bodyH < 5 {
-		bodyH = 5
+	if themes[a.themeIdx].BG != "" {
+		view = lipgloss.NewStyle().
+			Background(lipgloss.Color(themes[a.themeIdx].BG)).
+			Width(a.width).
+			Height(a.height).
+			Render(view)
 	}
-	sidebar := a.renderSidebar(bodyH)
-	content := a.renderContent(bodyH)
-	body := lipgloss.JoinHorizontal(lipgloss.Top, sidebar, content)
-	bar := a.renderBar()
-	help := a.renderHelp()
-
-	view := lipgloss.JoinVertical(lipgloss.Left, body, bar, help)
 	return lipgloss.NewStyle().MaxWidth(a.width).Render(view)
 }
 
@@ -63,20 +78,39 @@ func (a *App) contentWidth() int {
 	return w
 }
 
+func (a *App) computeTileW() int {
+	tw := (a.contentWidth() - 8) / 3
+	if tw < 14 {
+		tw = 14
+	}
+	if tw > tileWidth {
+		tw = tileWidth
+	}
+	return tw
+}
+
 func (a *App) renderSidebar(h int) string {
 	var b strings.Builder
 	b.WriteString(accentStyle.Render(" ♫ NAVIDROME") + "\n")
 	b.WriteString(dimStyle.Render(strings.Repeat("─", sidebarWidth-2)) + "\n")
 	for i, item := range navItems {
-		num := fmt.Sprintf("%d ", i+1)
+		clickY := 2 + i
+		a.addClick(0, clickY, sidebarWidth, clickY+1, ckNav, i)
+		isActive := a.view == viewKind(i) || (i == 4 && a.view == viewSettings)
+		cursor := "  "
 		if a.sideCursor == i {
-			if a.view == viewKind(i) && i != 3 {
-				b.WriteString(accentStyle.Render("▸ "+num+item) + "\n")
-			} else {
-				b.WriteString(titleStyle.Render("▸ "+num+item) + "\n")
-			}
-		} else {
-			b.WriteString(dimStyle.Render("  "+num+item) + "\n")
+			cursor = "▸ "
+		}
+		line := cursor + fmt.Sprintf("%d ", i+1) + item
+		switch {
+		case a.sideCursor == i && isActive:
+			b.WriteString(accentStyle.Render(line) + "\n")
+		case a.sideCursor == i:
+			b.WriteString(titleStyle.Render(line) + "\n")
+		case isActive:
+			b.WriteString(accentStyle.Render("  "+fmt.Sprintf("%d ", i+1)+item) + "\n")
+		default:
+			b.WriteString(dimStyle.Render(line) + "\n")
 		}
 	}
 	b.WriteString(dimStyle.Render(strings.Repeat("─", sidebarWidth-2)) + "\n")
@@ -109,7 +143,7 @@ func (a *App) renderContent(h int) string {
 	switch a.view {
 	case viewHome:
 		header = headerStyle.Render("  RECENTLY ADDED")
-		body = a.renderAlbumGrid()
+		body = a.renderAlbumGrid(h-2, 1)
 	case viewArtists:
 		header = headerStyle.Render("  ARTISTS")
 		body = a.renderArtistList()
@@ -118,7 +152,10 @@ func (a *App) renderContent(h int) string {
 		body = a.renderPlaylistList()
 	case viewSearch:
 		header = headerStyle.Render("  SEARCH")
-		body = a.renderSearch()
+		body = a.renderSearch(h)
+	case viewSettings:
+		header = headerStyle.Render("  SETTINGS")
+		body = a.renderSettings()
 	}
 	out := header + "\n" + body
 	return lipgloss.NewStyle().Width(a.contentWidth()).MaxHeight(h).Render(out)
@@ -128,30 +165,29 @@ func (a *App) loadingLine() string {
 	return "  " + dimStyle.Render("Loading "+spinner[a.spinner%len(spinner)])
 }
 
-func (a *App) renderAlbumGrid() string {
+func (a *App) coverFor(artID, fallbackID string, cols, rows int) string {
+	art := a.covers[artID]
+	if art == "" {
+		art = cachedPlaceholder("c"+fallbackID, tileWidth)
+	}
+	if cols == tileWidth && rows == tileWidth/2 {
+		return art
+	}
+	return cropCover(art, cols, rows)
+}
+
+func (a *App) renderAlbumGrid(maxRows, baseY int) string {
 	if len(a.albums) == 0 {
 		return a.loadingLine()
 	}
+	tileH := a.tileW / 2
 	cols := a.gridCols()
 	rows := (len(a.albums) + cols - 1) / cols
-
-	visible := a.gridVisibleRows()
+	visible := (maxRows + tileH + 1) / (tileH + 3)
 	if visible < 1 {
 		visible = 1
 	}
-	if a.albumScroll > rows-visible {
-		a.albumScroll = rows - visible
-	}
-	if a.albumScroll < 0 {
-		a.albumScroll = 0
-	}
-	curRow := a.albumCursor / cols
-	if curRow < a.albumScroll {
-		a.albumScroll = curRow
-	}
-	if curRow >= a.albumScroll+visible {
-		a.albumScroll = curRow - visible + 1
-	}
+	a.clampScroll(&a.albumScroll, a.albumCursor/cols, rows, visible)
 
 	var out []string
 	for r := a.albumScroll; r < rows && r < a.albumScroll+visible; r++ {
@@ -159,56 +195,44 @@ func (a *App) renderAlbumGrid() string {
 		for c := 0; c < cols; c++ {
 			idx := r*cols + c
 			cells = append(cells, a.renderCard(idx))
+			if idx < len(a.albums) {
+				x0 := sidebarWidth + c*(a.tileW+3)
+				y0 := baseY + r*(tileH+3)
+				a.addClick(x0, y0, x0+a.tileW+2, y0+tileH+2, ckAlbum, idx)
+			}
 		}
-		out = append(out, strings.Join(cells, "   "))
+		out = append(out, joinRow(cells, "   "))
 	}
 	res := ""
-	if a.albumScroll > 0 || a.albumScroll+visible < rows {
+	if a.albumScroll+visible < rows {
 		res = "\n" + dimStyle.Render(fmt.Sprintf("  ↓ more (%d/%d)", a.albumCursor+1, len(a.albums)))
 	}
 	return strings.Join(out, "\n") + res
 }
 
-func (a *App) gridVisibleRows() int {
-	h := a.height - barHeight - 1 - 2 - 1
-	tileH := tileWidth / 2
-	perGridRow := tileH + 2
-	return h / perGridRow
+func (a *App) gridCols() int {
+	cols := (a.contentWidth() - 6) / (a.tileW + 3)
+	if cols < 1 {
+		cols = 1
+	}
+	return cols
 }
 
 func (a *App) renderCard(idx int) string {
 	if idx >= len(a.albums) {
-		return strings.Repeat(" ", tileWidth)
+		return strings.Repeat(" ", a.tileW)
 	}
 	al := a.albums[idx]
-	art, ok := a.covers[al.CoverArt]
-	if !ok || art == "" {
-		art = cachedPlaceholder(al.CoverArt+al.ID, tileWidth)
-	}
+	art := a.coverFor(al.CoverArt, al.ID, a.tileW, a.tileW/2)
 	selected := idx == a.albumCursor && !a.focusSide
-	title := fits(al.Title, tileWidth)
-	artist := fits(al.Artist, tileWidth)
+	title := fits(al.Title, a.tileW)
+	artist := fits(al.Artist, a.tileW)
 	if selected {
 		title = selectedSty.Render(title)
 	} else {
 		title = titleStyle.Render(title)
 	}
-	artist = dimStyle.Render(artist)
-	card := art + "\n" + title + "\n" + artist
-	lines := strings.Split(card, "\n")
-	for i := 1; i < len(lines); i++ {
-		lines[i] = " " + lines[i]
-	}
-	return strings.Join(lines, "\n")
-}
-
-func cachedPlaceholder(seed string, cols int) string {
-	if s, ok := placeholderCache[seed]; ok {
-		return s
-	}
-	s := placeholderCover(seed, cols)
-	placeholderCache[seed] = s
-	return s
+	return art + "\n" + title + "\n" + dimStyle.Render(artist)
 }
 
 func (a *App) renderArtistList() string {
@@ -219,15 +243,16 @@ func (a *App) renderArtistList() string {
 	a.clampScroll(&a.artistScroll, a.artistCursor, len(a.artists), visible)
 	var out []string
 	for i := a.artistScroll; i < len(a.artists) && i < a.artistScroll+visible; i++ {
+		y := 1 + i - a.artistScroll
+		a.addClick(sidebarWidth, y, a.width-2, y+1, ckArtist, i)
 		ar := a.artists[i]
-		line := fmt.Sprintf("%-2s %s", "", fits(ar.Name, a.contentWidth()-10))
+		name := fits(ar.Name, a.contentWidth()-10)
+		meta := dimStyle.Render(fmt.Sprintf("%3d", ar.AlbumCount))
 		if a.artistCursor == i && !a.focusSide {
-			line = selectedSty.Render(fits(" ▸ "+ar.Name, a.contentWidth()-1))
+			out = append(out, selectedSty.Render(fits(" ▸ "+ar.Name, a.contentWidth()-1))+"  "+meta)
 		} else {
-			line = "   " + line
+			out = append(out, "   "+name+"  "+meta)
 		}
-		cnt := dimStyle.Render(fmt.Sprintf("%3d", ar.AlbumCount))
-		out = append(out, line+"  "+cnt)
 	}
 	return strings.Join(out, "\n")
 }
@@ -240,6 +265,8 @@ func (a *App) renderPlaylistList() string {
 	a.clampScroll(&a.plScroll, a.plCursor, len(a.playlists), visible)
 	var out []string
 	for i := a.plScroll; i < len(a.playlists) && i < a.plScroll+visible; i++ {
+		y := 1 + i - a.plScroll
+		a.addClick(sidebarWidth, y, a.width-2, y+1, ckPlaylist, i)
 		pl := a.playlists[i]
 		name := fits(pl.Name, a.contentWidth()-20)
 		meta := dimStyle.Render(fmt.Sprintf("%d songs", pl.SongCount))
@@ -252,9 +279,11 @@ func (a *App) renderPlaylistList() string {
 	return strings.Join(out, "\n")
 }
 
-func (a *App) renderSearch() string {
+func (a *App) renderSearch(h int) string {
+	absY := 1
 	var b strings.Builder
-	b.WriteString("  " + a.search.View() + "\n\n")
+	b.WriteString("  " + a.search.View() + "\n")
+	absY++
 
 	hasSongs := len(a.songs) > 0
 	hasAlbums := len(a.albums) > 0
@@ -267,64 +296,149 @@ func (a *App) renderSearch() string {
 		return b.String()
 	}
 
+	tileR := a.songTileRows()
+	songsRowsVis := 0
 	if hasSongs {
+		avail := h - absY
+		if hasAlbums {
+			avail -= 1 + (a.tileW/2 + 3) + 1
+		}
+		songsRowsVis = avail / (tileR + 1)
+		if songsRowsVis < 1 {
+			songsRowsVis = 1
+		}
+		if songsRowsVis > a.songGridRows() {
+			songsRowsVis = a.songGridRows()
+		}
 		b.WriteString(dimStyle.Render("  SONGS") + "\n")
-		visible := a.listVisibleRows() - 4
-		if visible < 1 {
-			visible = 1
-		}
-		a.clampScroll(&a.songScroll, a.songCursor, len(a.songs), visible)
-		for i := a.songScroll; i < len(a.songs) && i < a.songScroll+visible; i++ {
-			s := a.songs[i]
-			playing := a.current != nil && a.current.ID == s.ID
-			marker := "   "
-			if a.searchPane == 0 && a.songCursor == i && !a.focusSide {
-				marker = " ▸ "
-			}
-			title := fits(s.Title, a.contentWidth()-30)
-			row := marker + title
-			if a.searchPane == 0 && a.songCursor == i && !a.focusSide {
-				row = selectedSty.Render(fits(" ▸ "+s.Title, a.contentWidth()-30))
-			} else if playing {
-				row = "   " + playingStyle.Render(title)
-			} else {
-				row = "   " + titleStyle.Render(title)
-			}
-			artist := dimStyle.Render(fits(s.Artist, 20))
-			dur := dimStyle.Render(fmt.Sprintf("%3d:%02d", s.Duration/60, s.Duration%60))
-			b.WriteString(row + "  " + artist + "  " + dur + "\n")
-		}
-		b.WriteString("\n")
+		absY++
+		b.WriteString(a.renderSongTiles(songsRowsVis*(tileR+1)-1, absY))
+		absY += songsRowsVis * (tileR + 1)
 	}
 	if hasAlbums {
-		b.WriteString(dimStyle.Render("  ALBUMS") + "\n")
-		grid := a.renderAlbumGridForSearch()
-		b.WriteString(grid)
+		b.WriteString("\n" + dimStyle.Render("  ALBUMS") + "\n")
+		absY += 2
+		b.WriteString(a.renderAlbumGrid(h-absY, absY))
 	}
 	return b.String()
 }
 
-func (a *App) renderAlbumGridForSearch() string {
-	old := a.albumScroll
-	a.albumScroll = 0
-	s := a.renderAlbumGrid()
-	a.albumScroll = old
-	return s
+func (a *App) songTileW() int {
+	cw := a.contentWidth()
+	per := a.songPerRow()
+	tw := (cw - 4 - (per-1)*2) / per
+	if tw < 12 {
+		tw = 12
+	}
+	return tw
+}
+
+func (a *App) songPerRow() int {
+	per := (a.contentWidth() - 4) / 26
+	if per < 2 {
+		per = 2
+	}
+	return per
+}
+
+func (a *App) songTileRows() int {
+	return 2
+}
+
+func (a *App) songGridRows() int {
+	if len(a.songs) == 0 {
+		return 0
+	}
+	return (len(a.songs) + a.songPerRow() - 1) / a.songPerRow()
+}
+
+func (a *App) renderSongTiles(maxRows, baseY int) string {
+	if len(a.songs) == 0 {
+		return ""
+	}
+	tw := a.songTileW()
+	per := a.songPerRow()
+	rows := a.songGridRows()
+	visible := (maxRows + 1) / (a.songTileRows() + 1)
+	if visible < 1 {
+		visible = 1
+	}
+	a.clampScroll(&a.songScroll, a.songCursor/per, rows, visible)
+
+	var out []string
+	for r := a.songScroll; r < rows && r < a.songScroll+visible; r++ {
+		var cells []string
+		for c := 0; c < per; c++ {
+			idx := r*per + c
+			cells = append(cells, a.renderSongTile(idx, tw))
+			if idx < len(a.songs) {
+				x0 := sidebarWidth + c*(tw+2)
+				y0 := baseY + r*(a.songTileRows()+1)
+				a.addClick(x0, y0, x0+tw+1, y0+a.songTileRows(), ckSong, idx)
+			}
+		}
+		out = append(out, joinRow(cells, "  "))
+	}
+	return strings.Join(out, "\n")
+}
+
+func (a *App) renderSongTile(idx int, tw int) string {
+	if idx >= len(a.songs) {
+		return strings.Repeat(" ", tw)
+	}
+	s := a.songs[idx]
+	selected := a.searchPane == 0 && a.songCursor == idx && !a.focusSide
+	playing := a.current != nil && a.current.ID == s.ID
+	title := fits(s.Title, tw)
+	if selected {
+		title = selectedSty.Render(title)
+	} else if playing {
+		title = playingStyle.Render("▶ " + title)
+	} else {
+		title = titleStyle.Render(title)
+	}
+	artist := dimStyle.Render(fits(s.Artist, tw))
+	dur := dimStyle.Render(fmt.Sprintf("%d:%02d", s.Duration/60, s.Duration%60))
+	return title + "\n" + artist + "  " + dur
+}
+
+func (a *App) renderSettings() string {
+	var b strings.Builder
+	b.WriteString(dimStyle.Render("  Theme — enter to apply, esc to go back") + "\n\n")
+	for i, t := range themes {
+		y := 2 + i
+		a.addClick(sidebarWidth, y, a.width-2, y+1, ckTheme, i)
+		swatch := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent)).Render("██") +
+			lipgloss.NewStyle().Background(lipgloss.Color(t.BG)).Render("  ")
+		name := fmt.Sprintf(" %-12s", t.Name)
+		marker := "  "
+		if i == a.themeIdx {
+			marker = accentStyle.Render("● ")
+		}
+		cursor := "   "
+		if a.themeCursor == i && !a.focusSide {
+			cursor = " ▸ "
+			name = titleStyle.Render(name)
+		} else {
+			name = dimStyle.Render(name)
+		}
+		b.WriteString(cursor + marker + name + " " + swatch + "\n")
+	}
+	return b.String()
 }
 
 func (a *App) renderDetail(h int) string {
 	var b strings.Builder
 	if a.detailAlbum != nil {
-		coverRows := 12
-		var art string
-		if a.detailAlbum.CoverArt != "" {
-			art, _ = a.covers[a.detailAlbum.CoverArt]
+		var metaLines []string
+		metaW := a.contentWidth() - 30
+		if metaW < 16 {
+			metaW = 16
 		}
-		if art == "" {
-			art = cachedPlaceholder("detail"+a.detailAlbum.ID, 24)
+		metaLines = append(metaLines, fits(a.detailAlbum.Title, metaW))
+		if a.detailKind != "artist" {
+			metaLines = append(metaLines, fits(a.detailAlbum.Artist, metaW))
 		}
-		meta := titleStyle.Render(fits(a.detailAlbum.Title, a.contentWidth()-30)) + "\n"
-		meta += dimStyle.Render(fits(a.detailAlbum.Artist, a.contentWidth()-30)) + "\n"
 		info := ""
 		if a.detailAlbum.Year > 0 {
 			info += fmt.Sprintf("%d · ", a.detailAlbum.Year)
@@ -335,11 +449,29 @@ func (a *App) renderDetail(h int) string {
 		if a.detailAlbum.Duration > 0 {
 			info += fmt.Sprintf("%d min", a.detailAlbum.Duration/60)
 		}
-		meta += dimStyle.Render(info)
-		header := lipgloss.JoinHorizontal(lipgloss.Top, art, "   "+meta)
-		b.WriteString("  " + header)
-		for i := lipgloss.Height(header); i < coverRows+1; i++ {
-			b.WriteString("\n")
+		if info != "" {
+			metaLines = append(metaLines, info)
+		}
+
+		var artLines []string
+		if a.detailKind != "artist" {
+			art := a.coverFor(a.detailAlbum.CoverArt, "d"+a.detailAlbum.ID, tileWidth, tileWidth/2)
+			artLines = strings.Split(art, "\n")
+		}
+		headerRows := len(artLines)
+		if headerRows == 0 {
+			headerRows = len(metaLines)
+		}
+		for i := 0; i < headerRows; i++ {
+			left := "  "
+			if i < len(artLines) {
+				left = "  " + artLines[i]
+			}
+			right := ""
+			if i < len(metaLines) {
+				right = "   " + metaLines[i]
+			}
+			b.WriteString(left + right + "\n")
 		}
 	}
 	b.WriteString(dimStyle.Render("  "+strings.Repeat("─", a.contentWidth()-4)) + "\n")
@@ -355,6 +487,8 @@ func (a *App) renderDetail(h int) string {
 	a.clampScroll(&a.songScroll, a.songCursor, len(a.songs), visible)
 	for i := a.songScroll; i < len(a.songs) && i < a.songScroll+visible; i++ {
 		s := a.songs[i]
+		y := lipgloss.Height(b.String())
+		a.addClick(sidebarWidth, y, a.width-2, y+1, ckSong, i)
 		playing := a.current != nil && a.current.ID == s.ID
 		num := fmt.Sprintf("%3d", s.Track)
 		if s.Track == 0 {
@@ -384,7 +518,7 @@ func (a *App) renderDetail(h int) string {
 }
 
 func (a *App) listVisibleRows() int {
-	h := a.height - barHeight - 3
+	h := a.height - 4 - 2
 	if h < 1 {
 		h = 1
 	}
@@ -430,9 +564,20 @@ func (a *App) renderBar() string {
 	if a.paused {
 		state = "⏸"
 	}
-	title := fits(a.current.Title, w/3)
-	artist := fits(a.current.Artist, w/4)
+	title := fits(a.current.Title, w/4)
+	artist := fits(a.current.Artist, w/5)
 	left := playingStyle.Render(" "+state+" ") + titleStyle.Render(title) + dimStyle.Render(" — "+artist)
+
+	btnStr := "⏮  ⏯  ⏭"
+	cx := (w - 8) / 2
+	if cx < 1 {
+		cx = 1
+	}
+	barY := a.height - 3
+	a.addClick(sidebarWidth+cx-1, barY, sidebarWidth+cx+2, barY+1, ckBtnPrev, 0)
+	a.addClick(sidebarWidth+cx+2, barY, sidebarWidth+cx+5, barY+1, ckBtnPlay, 0)
+	a.addClick(sidebarWidth+cx+5, barY, sidebarWidth+cx+8, barY+1, ckBtnNext, 0)
+	btn := titleStyle.Render(btnStr)
 
 	indicators := ""
 	if a.shuffle {
@@ -447,11 +592,17 @@ func (a *App) renderBar() string {
 	}
 	queueInfo := dimStyle.Render(fmt.Sprintf("%d/%d", a.queuePos+1, len(a.queue)))
 	right := indicators + queueInfo
-	gap := w - 3 - lipgloss.Width(left) - lipgloss.Width(right)
-	if gap < 1 {
-		gap = 1
+	lw := lipgloss.Width(left)
+	gapL := cx - 1 - lw
+	if gapL < 1 {
+		gapL = 1
 	}
-	b.WriteString(fits(left+strings.Repeat(" ", gap)+right, w) + "\n")
+	rw := lipgloss.Width(right)
+	gapR := w - (cx + 8) - rw
+	if gapR < 1 {
+		gapR = 1
+	}
+	b.WriteString(fits(left+strings.Repeat(" ", gapL)+btn+strings.Repeat(" ", gapR)+right, w) + "\n")
 
 	progressW := a.width - 16
 	fill := 0.0
@@ -476,6 +627,6 @@ func (a *App) renderHelp() string {
 	if a.status != "" {
 		return accentStyle.Render(fits(" "+a.status, a.width))
 	}
-	help := " tab views · enter play · space pause · n/p next/prev · ,/. seek · +/- vol · s shuffle · r repeat · / search · ? help · q quit"
+	help := " tab views · enter play · space pause · n/p next/prev · ,/. seek · +/- vol · s shuffle · r repeat · o settings · / search · mouse supported · ? help · q quit"
 	return dimStyle.Render(fits(help, a.width))
 }

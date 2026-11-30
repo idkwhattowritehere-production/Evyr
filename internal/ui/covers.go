@@ -112,3 +112,110 @@ func abs(f float64) float64 {
 }
 
 func fits(s string, w int) string { return lipgloss.NewStyle().MaxWidth(w).Render(s) }
+
+func substrANSI(s string, start, width int) string {
+	var b strings.Builder
+	vis := 0
+	inEsc := false
+	for _, r := range s {
+		if inEsc {
+			b.WriteRune(r)
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				inEsc = false
+			}
+			continue
+		}
+		if r == 0x1b {
+			inEsc = true
+			b.WriteRune(r)
+			continue
+		}
+		if vis >= start && vis < start+width {
+			b.WriteRune(r)
+		}
+		vis++
+	}
+	return b.String()
+}
+
+func truncateANSI(s string, width int) string {
+	return substrANSI(s, 0, width)
+}
+
+func cropCover(art string, cols, rows int) string {
+	lines := strings.Split(art, "\n")
+	if len(lines) == 0 {
+		return art
+	}
+	if rows > len(lines) {
+		rows = len(lines)
+	}
+	rowStart := (len(lines) - rows) / 2
+	colStart := (tileWidth - cols) / 2
+	if colStart < 0 {
+		colStart = 0
+	}
+	var out []string
+	for _, line := range lines[rowStart : rowStart+rows] {
+		out = append(out, truncateANSI(substrANSI(line, colStart, cols), cols))
+	}
+	return strings.Join(out, "\n")
+}
+
+var placeholderCache = map[string]string{}
+
+func cachedPlaceholder(seed string, cols int) string {
+	if s, ok := placeholderCache[seed]; ok {
+		return s
+	}
+	s := placeholderCover(seed, cols)
+	placeholderCache[seed] = s
+	return s
+}
+
+func joinRow(cells []string, gap string) string {
+	if len(cells) == 0 {
+		return ""
+	}
+	maxLines := 0
+	widths := make([][]int, len(cells))
+	split := make([][]string, len(cells))
+	for i, c := range cells {
+		lines := strings.Split(c, "\n")
+		split[i] = lines
+		if len(lines) > maxLines {
+			maxLines = len(lines)
+		}
+		ws := make([]int, len(lines))
+		for j, l := range lines {
+			ws[j] = lipgloss.Width(l)
+		}
+		widths[i] = ws
+	}
+	maxW := make([]int, len(cells))
+	for i := range cells {
+		for _, w := range widths[i] {
+			if w > maxW[i] {
+				maxW[i] = w
+			}
+		}
+	}
+	var out []string
+	for j := 0; j < maxLines; j++ {
+		var parts []string
+		for i := range cells {
+			var line string
+			w := 0
+			if j < len(split[i]) {
+				line = split[i][j]
+				w = widths[i][j]
+			}
+			if pad := maxW[i] - w; pad > 0 {
+				line += strings.Repeat(" ", pad)
+			}
+			parts = append(parts, line)
+		}
+		out = append(out, strings.Join(parts, gap))
+	}
+	return strings.Join(out, "\n")
+}

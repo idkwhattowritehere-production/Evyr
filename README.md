@@ -11,7 +11,9 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 - **Spotify-style layout** — sidebar navigation, album grid with **cover art rendered in truecolor**, track lists, and an always-visible player bar
 - **Playback** — native audio output (no external players required), pause/resume, next/prev, seek, software volume, shuffle and repeat (off/all/one)
 - **Streaming with transcoding** — streams mp3 (`format=mp3`, 320 kbps) so any source format works; seeking uses server-side `timeOffset`
-- **Library browsing** — Recently added albums, artists, playlists, full-text search (songs + albums)
+- **Library browsing** — Recently added albums, artists, playlists, full-text search (songs as tile grid + albums)
+- **Themes** — built-in presets: spotify, gruvbox, dracula, github, everforest, material, matrix, nord, tokyonight; accent color and terminal background (painted + OSC 11)
+- **Mouse support** — click sidebar, album/song cards, theme list, player buttons; scroll with the wheel
 - **Scrobbling** — plays are submitted to the server
 
 ## Install
@@ -43,6 +45,7 @@ Run `navidrome-tui`, then:
 | Key | Action |
 |---|---|
 | `1`–`4`, `tab` | Switch view / focus sidebar |
+| `5` / `o` | Settings (themes) |
 | `↑` `↓` `←` `→` | Navigate |
 | `enter` | Play track / open album or playlist |
 | `space` | Play / pause |

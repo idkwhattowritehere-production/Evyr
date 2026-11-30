@@ -13,6 +13,7 @@ type Config struct {
 	Username  string `json:"username"`
 	Password  string `json:"password"`
 	Volume    int    `json:"volume"`
+	Theme     string `json:"theme,omitempty"`
 }
 
 func Dir() (string, error) {

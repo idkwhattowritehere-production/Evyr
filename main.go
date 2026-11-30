@@ -23,7 +23,7 @@ func main() {
 	pl, initErr := player.New(nil)
 
 	app := ui.NewApp(cfg, client, pl, initErr)
-	p := tea.NewProgram(app, tea.WithAltScreen())
+	p := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	app.SetProgram(p)
 
 	if _, err := p.Run(); err != nil {
@@ -32,5 +32,8 @@ func main() {
 	}
 	if pl != nil {
 		pl.Close()
+	}
+	if ui.CurrentThemeBG() != "" {
+		fmt.Fprint(os.Stdout, "\x1b]111\x1b\\")
 	}
 }

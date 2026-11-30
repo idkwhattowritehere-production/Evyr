@@ -58,6 +58,7 @@ type Playlist struct {
 	SongCount int    `json:"songCount"`
 	Duration  int    `json:"duration"`
 	Owner     string `json:"owner"`
+	CoverArt  string `json:"coverArt"`
 }
 
 type ArtistAlbums struct {
