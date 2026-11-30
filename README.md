@@ -10,21 +10,19 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 - **Connect by URL** — paste your Navidrome server link, username and password on first run (saved to `~/.config/navidrome-tui/config.json`)
 - **Spotify-style layout** — sidebar navigation, album grid with **cover art rendered in truecolor**, track lists, and an always-visible player bar
 - **Playback** — native audio output (no external players required), pause/resume, next/prev, seek, software volume, shuffle and repeat (off/all/one)
-- **Streaming with transcoding** — streams mp3 (`format=mp3`, 320 kbps) so any source format works; seeking uses server-side `timeOffset`
+- **Streaming with transcoding** — streams mp3 (`format=mp3`, 320 kbps) so any source format works; seeking uses HTTP Range requests for mp3 sources (server-side `timeOffset` as fallback)
 - **Library browsing** — Recently added albums, artists, playlists, full-text search (songs as tile grid + albums)
-- **Themes** — built-in presets: spotify, gruvbox, dracula, github, everforest, material, matrix, nord, tokyonight; accent color and terminal background (painted + OSC 11)
+- **Themes** — built-in presets: spotify, gruvbox, dracula, github, everforest, material, matrix, nord, tokyonight; accent color and terminal background (via OSC 11)
 - **Mouse support** — click sidebar, album/song cards, theme list, player buttons; scroll with the wheel
 - **Scrobbling** — plays are submitted to the server
 
 ## Install
 
-Requires Go 1.22+ and a C compiler (gcc/clang) — audio uses bundled miniaudio via cgo.
+Ready-to-use binaries are published on the [releases page](https://github.com/idkwhattowritehere-production/navidrome-tui/releases) —
+`navidrome-tui.exe` for Windows and `navidrome-tui` for Linux. Every tagged version
+(e.g. `v0.1.2`) is built automatically by GitHub Actions.
 
-```bash
-go install github.com/idkwhattowritehere-production/navidrome-tui@latest
-```
-
-or build from source:
+Or build from source — requires Go 1.22+ and a C compiler (gcc/clang); audio uses bundled miniaudio via cgo:
 
 ```bash
 make build && ./navidrome-tui
@@ -51,7 +49,8 @@ Run `navidrome-tui`, then:
 | `space` | Play / pause |
 | `n` / `p` | Next / previous track |
 | `,` / `.` | Seek −5s / +5s |
-| `+` / `-` / `m` | Volume up / down / mute |
+| `+` / `-` / `m` | Volume up / down / mute (5% step) |
+| `shift+↑` / `shift+↓` | Volume up / down (1% step) |
 | `s` / `r` | Shuffle / repeat mode |
 | `/` | Search |
 | `esc` | Back |
