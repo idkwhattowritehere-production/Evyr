@@ -387,6 +387,13 @@ func (a *App) ensureCovers(keys []string, size, cols int) tea.Cmd {
 func (a *App) openStreamOpener(song *subsonic.Song) player.StreamOpener {
 	client := a.client
 	return func(offsetSeconds int) (io.ReadCloser, error) {
+		if offsetSeconds > 0 && song.Suffix == "mp3" && song.BitRate > 0 {
+			offset := int64(offsetSeconds) * int64(song.BitRate) * 125
+			rc, err := client.StreamRange(song.ID, offset)
+			if err == nil {
+				return player.NewMP3SyncReader(rc), nil
+			}
+		}
 		u, err := client.StreamURL(song.ID, offsetSeconds)
 		if err != nil {
 			return nil, err
@@ -877,9 +884,15 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, a.switchView(viewSettings)
 	case "/":
 		return a, a.switchView(viewSearch)
-	case "+", "=":
+	case "+", "=", "ctrl++", "ctrl+=", "ctrl+plus", "ctrl+up":
+		if strings.HasPrefix(key, "ctrl") {
+			return a, a.setVolume(1)
+		}
 		return a, a.setVolume(5)
-	case "-":
+	case "-", "_", "ctrl+-", "ctrl+_", "ctrl+minus", "ctrl+down":
+		if strings.HasPrefix(key, "ctrl") {
+			return a, a.setVolume(-1)
+		}
 		return a, a.setVolume(-5)
 	case "m":
 		if a.volume > 0 {

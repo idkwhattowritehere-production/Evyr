@@ -340,3 +340,65 @@ func (p *Player) Close() {
 	}
 	_ = dev
 }
+
+type mp3SyncReader struct {
+	rc      io.ReadCloser
+	left    []byte
+	pending []byte
+	scanned bool
+	err     error
+}
+
+func NewMP3SyncReader(rc io.ReadCloser) io.ReadCloser {
+	return &mp3SyncReader{rc: rc}
+}
+
+func (s *mp3SyncReader) Read(p []byte) (int, error) {
+	if !s.scanned {
+		for {
+			if i := findSync(s.pending); i >= 0 {
+				s.left = s.pending[i:]
+				s.pending = nil
+				s.scanned = true
+				break
+			}
+			if len(s.pending) > 3 {
+				s.pending = s.pending[len(s.pending)-3:]
+			}
+			if s.err != nil {
+				s.scanned = true
+				if len(s.left) == 0 && len(s.pending) > 0 {
+					s.left = s.pending
+					s.pending = nil
+				}
+				break
+			}
+			chunk := make([]byte, 8192)
+			n, err := s.rc.Read(chunk)
+			s.pending = append(s.pending, chunk[:n]...)
+			if err != nil {
+				s.err = err
+			}
+		}
+	}
+	if len(s.left) == 0 {
+		if s.err != nil {
+			return 0, s.err
+		}
+		return s.rc.Read(p)
+	}
+	n := copy(p, s.left)
+	s.left = s.left[n:]
+	return n, nil
+}
+
+func (s *mp3SyncReader) Close() error { return s.rc.Close() }
+
+func findSync(b []byte) int {
+	for i := 0; i+1 < len(b); i++ {
+		if b[i] == 0xFF && b[i+1]&0xE0 == 0xE0 {
+			return i
+		}
+	}
+	return -1
+}

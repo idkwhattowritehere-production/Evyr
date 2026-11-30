@@ -1,6 +1,7 @@
 package subsonic
 
 import (
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -138,5 +139,43 @@ func TestTokenChangesPerRequest(t *testing.T) {
 	_ = c.Ping()
 	if first == second {
 		t.Fatalf("expected fresh salt per request")
+	}
+}
+
+func TestStreamRange(t *testing.T) {
+	var rangeHeader, path string
+	c, _ := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		path = r.URL.Path
+		rangeHeader = r.Header.Get("Range")
+		w.Header().Set("Content-Range", "bytes 1600-")
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write([]byte("ID3"))
+	})
+	rc, err := c.StreamRange("song-1", 1600)
+	if err != nil {
+		t.Fatalf("StreamRange() error = %v", err)
+	}
+	defer rc.Close()
+	if path != "/rest/stream" {
+		t.Fatalf("unexpected path %s", path)
+	}
+	if rangeHeader != "bytes=1600-" {
+		t.Fatalf("unexpected Range header %q", rangeHeader)
+	}
+	body, err := io.ReadAll(rc)
+	if err != nil || string(body) != "ID3" {
+		t.Fatalf("unexpected body %q err %v", body, err)
+	}
+}
+
+func TestStreamRangeRejectsFullResponse(t *testing.T) {
+	c, _ := newTestServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("full"))
+	})
+	rc, err := c.StreamRange("song-1", 1600)
+	if err == nil {
+		rc.Close()
+		t.Fatal("expected error for 200 response")
 	}
 }

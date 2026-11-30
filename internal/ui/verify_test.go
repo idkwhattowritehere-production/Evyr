@@ -2,6 +2,8 @@ package ui
 
 import (
 	"image/color"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -142,5 +144,160 @@ func TestMouseClickNav(t *testing.T) {
 	}
 	if app.view != viewArtists {
 		t.Fatalf("expected viewArtists after click on nav item 1, got %v", app.view)
+	}
+}
+
+func TestViewLineCountMatchesHeight(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 30
+	a.showLogin = false
+	a.view = viewHome
+	a.current = &subsonic.Song{ID: "s", Title: "T", Artist: "A", Duration: 100}
+	a.queue = []subsonic.Song{*a.current}
+	m, _ := a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	out := m.(*App).View()
+	lines := strings.Split(stripA(out), "\n")
+	if len(lines) != 30 {
+		t.Fatalf("expected 30 lines, got %d", len(lines))
+	}
+}
+
+func TestBarButtonsClickCoordinates(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 30
+	a.showLogin = false
+	a.view = viewHome
+	a.current = &subsonic.Song{ID: "s", Title: "T", Artist: "A", Duration: 100}
+	a.queue = []subsonic.Song{*a.current, {ID: "s2", Title: "T2", Artist: "A", Duration: 50}}
+	a.queuePos = 1
+	m, _ := a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	app := m.(*App)
+	_ = app.View()
+
+	barY := 30 - 3
+	var prev, play, next *click
+	for i := range app.clicks {
+		c := &app.clicks[i]
+		switch c.kind {
+		case ckBtnPrev:
+			prev = c
+		case ckBtnPlay:
+			play = c
+		case ckBtnNext:
+			next = c
+		default:
+			continue
+		}
+		if c.y0 != barY || c.y1 != barY+1 {
+			t.Fatalf("button click rows [%d,%d), want [%d,%d)", c.y0, c.y1, barY, barY+1)
+		}
+		if c.x0 < 0 || c.x1 > 100 {
+			t.Fatalf("button zone out of screen: [%d,%d)", c.x0, c.x1)
+		}
+	}
+	if prev == nil || play == nil || next == nil {
+		t.Fatalf("missing button clicks: %+v", app.clicks)
+	}
+	if prev.x0 > play.x0 || play.x0 > next.x0 {
+		t.Fatalf("buttons out of order: prev=%v play=%v next=%v", *prev, *play, *next)
+	}
+
+	w := app.contentWidth()
+	cx := (w - 8) / 2
+	glyphX := cx - 1
+	if glyphX < prev.x0 || glyphX >= prev.x1 {
+		t.Fatalf("first button glyph at x=%d outside prev zone [%d,%d)", glyphX, prev.x0, prev.x1)
+	}
+	hit := func(x, y int) *click {
+		for i := range app.clicks {
+			c := &app.clicks[i]
+			if x >= c.x0 && x < c.x1 && y >= c.y0 && y < c.y1 {
+				return c
+			}
+		}
+		return nil
+	}
+	for x := play.x0; x < play.x1; x++ {
+		if c := hit(x, barY); c == nil || c.kind != ckBtnPlay {
+			t.Fatalf("x=%d does not hit play zone", x)
+		}
+	}
+	for x := next.x0; x < next.x1; x++ {
+		if c := hit(x, barY); c == nil || c.kind != ckBtnNext {
+			t.Fatalf("x=%d does not hit next zone", x)
+		}
+	}
+}
+
+func TestSeekOpenerUsesRangeForMP3(t *testing.T) {
+	var gotRange string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Range") != "" {
+			gotRange = r.Header.Get("Range")
+			w.WriteHeader(http.StatusPartialContent)
+			_, _ = w.Write([]byte{0xFF, 0xFB, 0x90, 0x00})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	a := NewApp(nil, subsonic.New(srv.URL, "u", "p"), nil, nil)
+	song := &subsonic.Song{ID: "s1", Suffix: "mp3", BitRate: 128, Duration: 200}
+	opener := a.openStreamOpener(song)
+	rc, err := opener(10)
+	if err != nil {
+		t.Fatalf("opener error = %v", err)
+	}
+	defer rc.Close()
+	if gotRange != "bytes=160000-" {
+		t.Fatalf("expected Range bytes=160000-, got %q", gotRange)
+	}
+	buf := make([]byte, 4)
+	if _, err := rc.Read(buf); err != nil {
+		t.Fatalf("read through sync reader: %v", err)
+	}
+	if buf[0] != 0xFF || buf[1] != 0xFB {
+		t.Fatalf("sync bytes not surfaced: %v", buf)
+	}
+}
+
+func TestSeekOpenerFallsBackToTranscode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	a := NewApp(nil, subsonic.New(srv.URL, "u", "p"), nil, nil)
+	song := &subsonic.Song{ID: "s1", Suffix: "mp3", BitRate: 128, Duration: 200}
+	opener := a.openStreamOpener(song)
+	rc, err := opener(10)
+	if err != nil {
+		t.Fatalf("opener error = %v", err)
+	}
+	rc.Close()
+}
+
+func TestCtrlVolumeKeys(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.showLogin = false
+	a.volume = 50
+
+	a.handleKey(tea.KeyMsg{Type: tea.KeyCtrlUp})
+	if a.volume != 51 {
+		t.Fatalf("ctrl+up volume = %d, want 51", a.volume)
+	}
+	a.handleKey(tea.KeyMsg{Type: tea.KeyCtrlDown})
+	if a.volume != 50 {
+		t.Fatalf("ctrl+down volume = %d, want 50", a.volume)
+	}
+
+	a.handleKey(tea.KeyMsg{Type: tea.KeyCtrlUp})
+	if a.volume != 51 {
+		t.Fatalf("ctrl+up again volume = %d, want 51", a.volume)
+	}
+	a.handleKey(tea.KeyMsg{Type: tea.KeyCtrlUnderscore})
+	if a.volume != 50 {
+		t.Fatalf("ctrl+_ volume = %d, want 50", a.volume)
 	}
 }

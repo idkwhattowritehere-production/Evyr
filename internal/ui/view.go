@@ -60,13 +60,6 @@ func (a *App) View() string {
 		view = lipgloss.JoinVertical(lipgloss.Left, body, bar, help)
 	}
 
-	if themes[a.themeIdx].BG != "" {
-		view = lipgloss.NewStyle().
-			Background(lipgloss.Color(themes[a.themeIdx].BG)).
-			Width(a.width).
-			Height(a.height).
-			Render(view)
-	}
 	return lipgloss.NewStyle().MaxWidth(a.width).Render(view)
 }
 
@@ -551,12 +544,13 @@ func (a *App) renderBar() string {
 	if a.initErr != nil {
 		b.WriteString(errorStyle.Render(fits(" ⚠ Audio output unavailable: "+a.initErr.Error()+" (browse only)", w)))
 		b.WriteString("\n")
+		b.WriteString(dimStyle.Render(strings.Repeat(" ", a.width)))
 		return b.String()
 	}
 
 	if a.current == nil {
 		b.WriteString(dimStyle.Render(fits(" Nothing playing — open an album and press enter", w)) + "\n")
-		b.WriteString(dimStyle.Render(strings.Repeat(" ", a.width)) + "\n")
+		b.WriteString(dimStyle.Render(strings.Repeat(" ", a.width)))
 		return b.String()
 	}
 
@@ -574,9 +568,9 @@ func (a *App) renderBar() string {
 		cx = 1
 	}
 	barY := a.height - 3
-	a.addClick(sidebarWidth+cx-1, barY, sidebarWidth+cx+2, barY+1, ckBtnPrev, 0)
-	a.addClick(sidebarWidth+cx+2, barY, sidebarWidth+cx+5, barY+1, ckBtnPlay, 0)
-	a.addClick(sidebarWidth+cx+5, barY, sidebarWidth+cx+8, barY+1, ckBtnNext, 0)
+	a.addClick(cx-2, barY, cx+2, barY+1, ckBtnPrev, 0)
+	a.addClick(cx+2, barY, cx+6, barY+1, ckBtnPlay, 0)
+	a.addClick(cx+6, barY, cx+11, barY+1, ckBtnNext, 0)
 	btn := titleStyle.Render(btnStr)
 
 	indicators := ""
@@ -619,7 +613,7 @@ func (a *App) renderBar() string {
 	barStr := accentStyle.Render(strings.Repeat("━", filled)) + dimStyle.Render(strings.Repeat("━", progressW-filled))
 	pos := fmt.Sprintf(" %d:%02d", int(a.position.Minutes()), int(a.position.Seconds())%60)
 	dur := fmt.Sprintf("%d:%02d ", int(a.duration.Minutes()), int(a.duration.Seconds())%60)
-	b.WriteString(fits(pos+barStr+dur, a.width) + "\n")
+	b.WriteString(fits(pos+barStr+dur, a.width))
 	return b.String()
 }
 

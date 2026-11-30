@@ -43,6 +43,8 @@ type Song struct {
 	CoverArt string `json:"coverArt"`
 	Duration int    `json:"duration"`
 	Track    int    `json:"track"`
+	BitRate  int    `json:"bitRate"`
+	Suffix   string `json:"suffix"`
 }
 
 type Artist struct {
@@ -340,6 +342,28 @@ func (c *Client) StreamURL(songID string, offsetSeconds int) (string, error) {
 		v.Set("timeOffset", strconv.Itoa(offsetSeconds))
 	}
 	return c.buildURL("stream", v)
+}
+
+func (c *Client) StreamRange(songID string, byteOffset int64) (io.ReadCloser, error) {
+	u, err := c.buildURL("stream", url.Values{"id": {songID}})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequest("GET", u, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Range", "bytes="+strconv.FormatInt(byteOffset, 10)+"-")
+	resp, err := c.HTTP.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusPartialContent {
+		io.Copy(io.Discard, io.LimitReader(resp.Body, 4096))
+		resp.Body.Close()
+		return nil, fmt.Errorf("range request not supported: status %d", resp.StatusCode)
+	}
+	return resp.Body, nil
 }
 
 func (c *Client) CoverURL(artID string, size int) (string, error) {
