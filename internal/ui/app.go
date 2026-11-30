@@ -398,7 +398,7 @@ func (a *App) openStreamOpener(song *subsonic.Song) player.StreamOpener {
 		if err != nil {
 			return nil, err
 		}
-		resp, err := http.Get(u)
+		resp, err := client.HTTP.Get(u)
 		if err != nil {
 			return nil, err
 		}
@@ -866,7 +866,7 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		a.quitting = true
 		return a, tea.Quit
 	case "?":
-		a.status = "tab sidebar · 1-4 views · enter play/open · space pause · n/p next/prev · ,/. seek · +/- volume · s shuffle · r repeat · / search · esc back"
+		a.status = "tab sidebar · 1-4 views · enter play/open · space pause · n/p next/prev · ,/. seek · +/- volume · shift+↑/↓ ±1% · s shuffle · r repeat · / search · esc back"
 		a.statusAt = time.Now()
 		return a, nil
 	case "tab", "shift+tab":
@@ -884,13 +884,13 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, a.switchView(viewSettings)
 	case "/":
 		return a, a.switchView(viewSearch)
-	case "+", "=", "ctrl++", "ctrl+=", "ctrl+plus", "ctrl+up":
-		if strings.HasPrefix(key, "ctrl") {
+	case "+", "=", "shift+up":
+		if key == "shift+up" {
 			return a, a.setVolume(1)
 		}
 		return a, a.setVolume(5)
-	case "-", "_", "ctrl+-", "ctrl+_", "ctrl+minus", "ctrl+down":
-		if strings.HasPrefix(key, "ctrl") {
+	case "-", "_", "shift+down":
+		if key == "shift+down" {
 			return a, a.setVolume(-1)
 		}
 		return a, a.setVolume(-5)

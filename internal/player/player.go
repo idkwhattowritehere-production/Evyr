@@ -13,7 +13,10 @@ import (
 	"github.com/hajimehoshi/go-mp3"
 )
 
-const chunkFrames = 4096
+const (
+	chunkFrames   = 4096
+	bufferSeconds = 8
+)
 
 type State int
 
@@ -35,13 +38,13 @@ type Player struct {
 	decDone  chan struct{}
 	playing  bool
 	paused   bool
-	eof      bool
-	drained  bool
 	volume   float64
 	rate     int
 	channels int
 	basePos  time.Duration
 	played   time.Duration
+	eof      bool
+	ended    bool
 	onEnd    func()
 }
 
@@ -59,41 +62,44 @@ func (p *Player) SetOnEnd(fn func()) {
 	p.mu.Unlock()
 }
 
-func (p *Player) stopLocked() {
-	if p.cancel != nil {
-		p.cancel()
-		if p.decDone != nil {
-			select {
-			case <-p.decDone:
-			case <-time.After(500 * time.Millisecond):
-			}
-			p.decDone = nil
-		}
-		p.cancel = nil
-	}
-	if p.device != nil {
-		p.device.Uninit()
-		p.device = nil
-	}
+func (p *Player) stop() {
+	p.mu.Lock()
+	cancel := p.cancel
+	done := p.decDone
+	dev := p.device
+	p.cancel = nil
+	p.decDone = nil
+	p.device = nil
 	p.buf = nil
 	p.playing = false
 	p.paused = false
 	p.eof = false
-	p.drained = false
 	p.played = 0
+	p.mu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+		}
+	}
+	if dev != nil {
+		dev.Uninit()
+	}
 }
 
 func (p *Player) Stop() {
+	p.stop()
 	p.mu.Lock()
-	p.stopLocked()
 	p.basePos = 0
 	p.mu.Unlock()
 }
 
 func (p *Player) Play(opener StreamOpener, offset time.Duration) error {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.stopLocked()
+	p.stop()
 
 	rc, err := opener(int(offset.Seconds()))
 	if err != nil {
@@ -104,51 +110,46 @@ func (p *Player) Play(opener StreamOpener, offset time.Duration) error {
 		rc.Close()
 		return fmt.Errorf("cannot decode stream: %w", err)
 	}
-	p.rate = dec.SampleRate()
-	p.channels = 2
-	p.basePos = offset
 
+	rate := dec.SampleRate()
 	ctx, cancel := context.WithCancel(context.Background())
-	p.cancel = cancel
 
 	devConfig := malgo.DefaultDeviceConfig(malgo.Playback)
 	devConfig.Playback.Format = malgo.FormatS16
 	devConfig.Playback.Channels = 2
-	devConfig.SampleRate = uint32(dec.SampleRate())
+	devConfig.SampleRate = uint32(rate)
 	devConfig.PeriodSizeInMilliseconds = 20
 
-	onData := func(out, in []byte, frameCount uint32) {
+	dev, err := malgo.InitDevice(p.ctx.Context, devConfig, malgo.DeviceCallbacks{Data: func(out, in []byte, frameCount uint32) {
 		p.fill(out)
-	}
-	onStop := func() {
-		p.mu.Lock()
-		fired := p.onEnd
-		finished := p.drained
-		p.mu.Unlock()
-		if finished && fired != nil {
-			fired()
-		}
-	}
-	dev, err := malgo.InitDevice(p.ctx.Context, devConfig, malgo.DeviceCallbacks{Data: onData, Stop: onStop})
+	}})
 	if err != nil {
 		cancel()
 		rc.Close()
 		return fmt.Errorf("audio device init failed: %w", err)
 	}
-	p.device = dev
 	if err := dev.Start(); err != nil {
-		p.stopLocked()
+		dev.Uninit()
 		cancel()
 		rc.Close()
 		return fmt.Errorf("audio device start failed: %w", err)
 	}
+
+	p.mu.Lock()
+	p.rate = rate
+	p.channels = 2
+	p.basePos = offset
 	p.playing = true
 	p.paused = false
+	p.eof = false
+	p.cancel = cancel
+	p.device = dev
 	p.decDone = make(chan struct{})
-	decDone := p.decDone
+	done := p.decDone
+	p.mu.Unlock()
 
 	go func() {
-		defer close(decDone)
+		defer close(done)
 		p.decodeLoop(ctx, dec, rc)
 	}()
 	return nil
@@ -158,6 +159,7 @@ func (p *Player) decodeLoop(ctx context.Context, dec *mp3.Decoder, rc io.ReadClo
 	defer rc.Close()
 	frameBytes := chunkFrames * 2 * 2
 	tmp := make([]byte, frameBytes)
+	maxChunks := int(dec.SampleRate())*bufferSeconds/chunkFrames + 1
 	for {
 		select {
 		case <-ctx.Done():
@@ -175,33 +177,29 @@ func (p *Player) decodeLoop(ctx context.Context, dec *mp3.Decoder, rc io.ReadClo
 				return
 			}
 			p.buf = append(p.buf, chunk)
+			full := len(p.buf) >= maxChunks
 			p.mu.Unlock()
-		}
-		if err == io.EOF || err == io.ErrUnexpectedEOF {
-			for {
+			for full {
 				select {
 				case <-ctx.Done():
 					return
 				case <-time.After(30 * time.Millisecond):
 				}
 				p.mu.Lock()
-				empty := len(p.buf) == 0
-				if empty && p.device != nil {
-					p.drained = true
-					p.mu.Unlock()
-					p.device.Stop()
-					return
-				}
+				full = len(p.buf) >= maxChunks
 				p.mu.Unlock()
 			}
 		}
-		if err != nil && err != io.EOF && err != io.ErrUnexpectedEOF {
+		if err == io.EOF || err == io.ErrUnexpectedEOF {
 			p.mu.Lock()
-			p.drained = true
+			p.eof = true
 			p.mu.Unlock()
-			if p.device != nil {
-				p.device.Stop()
-			}
+			return
+		}
+		if err != nil {
+			p.mu.Lock()
+			p.eof = true
+			p.mu.Unlock()
 			return
 		}
 	}
@@ -251,6 +249,12 @@ func (p *Player) fill(out []byte) {
 	if p.channels > 0 && p.rate > 0 {
 		frames := written / p.channels
 		p.played += time.Duration(frames) * time.Second / time.Duration(p.rate)
+	}
+	if len(p.buf) == 0 && p.eof && !p.ended {
+		p.ended = true
+		if fn := p.onEnd; fn != nil {
+			go fn()
+		}
 	}
 }
 
@@ -330,15 +334,11 @@ func (p *Player) State() State {
 }
 
 func (p *Player) Close() {
-	p.mu.Lock()
-	p.stopLocked()
-	dev := p.device
-	p.mu.Unlock()
+	p.stop()
 	if p.ctx != nil {
 		p.ctx.Uninit()
 		p.ctx.Free()
 	}
-	_ = dev
 }
 
 type mp3SyncReader struct {

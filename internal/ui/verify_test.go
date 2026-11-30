@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image/color"
 	"net/http"
 	"net/http/httptest"
@@ -278,26 +279,88 @@ func TestSeekOpenerFallsBackToTranscode(t *testing.T) {
 	rc.Close()
 }
 
-func TestCtrlVolumeKeys(t *testing.T) {
+func TestShiftVolumeKeys(t *testing.T) {
 	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
 	a.showLogin = false
 	a.volume = 50
 
-	a.handleKey(tea.KeyMsg{Type: tea.KeyCtrlUp})
+	a.handleKey(tea.KeyMsg{Type: tea.KeyShiftUp})
 	if a.volume != 51 {
-		t.Fatalf("ctrl+up volume = %d, want 51", a.volume)
+		t.Fatalf("shift+up volume = %d, want 51", a.volume)
 	}
-	a.handleKey(tea.KeyMsg{Type: tea.KeyCtrlDown})
+	a.handleKey(tea.KeyMsg{Type: tea.KeyShiftDown})
 	if a.volume != 50 {
-		t.Fatalf("ctrl+down volume = %d, want 50", a.volume)
+		t.Fatalf("shift+down volume = %d, want 50", a.volume)
+	}
+	a.handleKey(tea.KeyMsg{Type: tea.KeyShiftUp})
+	if a.volume != 51 {
+		t.Fatalf("shift+up again volume = %d, want 51", a.volume)
+	}
+	a.handleKey(tea.KeyMsg{Type: tea.KeyShiftDown})
+	if a.volume != 50 {
+		t.Fatalf("shift+down again volume = %d, want 50", a.volume)
 	}
 
-	a.handleKey(tea.KeyMsg{Type: tea.KeyCtrlUp})
-	if a.volume != 51 {
-		t.Fatalf("ctrl+up again volume = %d, want 51", a.volume)
-	}
-	a.handleKey(tea.KeyMsg{Type: tea.KeyCtrlUnderscore})
+	a.handleKey(tea.KeyMsg{Type: tea.KeyUp})
 	if a.volume != 50 {
-		t.Fatalf("ctrl+_ volume = %d, want 50", a.volume)
+		t.Fatalf("plain up must not change volume, got %d", a.volume)
+	}
+}
+
+func TestSettingsThemeClickRows(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 30
+	a.showLogin = false
+	a.view = viewSettings
+	m, _ := a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	app := m.(*App)
+	out := app.View()
+	lines := strings.Split(stripA(out), "\n")
+	for _, c := range app.clicks {
+		if c.kind != ckTheme {
+			continue
+		}
+		if c.y0 >= len(lines) {
+			t.Fatalf("theme click row %d outside view", c.y0)
+		}
+		if !strings.Contains(lines[c.y0], themes[c.idx].Name) {
+			t.Fatalf("theme %q zone row %d does not match text: %q", themes[c.idx].Name, c.y0, lines[c.y0])
+		}
+	}
+}
+
+func TestDetailSongClickRows(t *testing.T) {
+	data := testPNG(300, 300, color.RGBA{R: 10, G: 200, B: 40, A: 255})
+	art, _ := renderCover(data, 24)
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 40
+	a.showLogin = false
+	a.view = viewAlbumDetail
+	a.detailAlbum = &subsonic.Album{ID: "x", CoverArt: "cv", Title: "Playlist X", Artist: "Me", SongCount: 5, Duration: 900}
+	a.detailKind = "playlist"
+	a.covers["cv"] = art
+	for i := 0; i < 5; i++ {
+		a.songs = append(a.songs, subsonic.Song{ID: string(rune('a' + i)), Title: fmt.Sprintf("Track %d", i), Artist: "Art", Duration: 100})
+	}
+	m, _ := a.Update(tea.WindowSizeMsg{Width: 100, Height: 40})
+	app := m.(*App)
+	out := app.View()
+	lines := strings.Split(stripA(out), "\n")
+	songZones := 0
+	for _, c := range app.clicks {
+		if c.kind != ckSong {
+			continue
+		}
+		songZones++
+		if c.y0 >= len(lines) {
+			t.Fatalf("song click row %d outside view", c.y0)
+		}
+		want := fmt.Sprintf("Track %d", c.idx)
+		if !strings.Contains(lines[c.y0], want) {
+			t.Fatalf("song %q zone row %d does not match text: %q", want, c.y0, lines[c.y0])
+		}
+	}
+	if songZones != 5 {
+		t.Fatalf("expected 5 song zones, got %d", songZones)
 	}
 }

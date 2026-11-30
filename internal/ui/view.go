@@ -399,7 +399,7 @@ func (a *App) renderSettings() string {
 	var b strings.Builder
 	b.WriteString(dimStyle.Render("  Theme — enter to apply, esc to go back") + "\n\n")
 	for i, t := range themes {
-		y := 2 + i
+		y := 3 + i
 		a.addClick(sidebarWidth, y, a.width-2, y+1, ckTheme, i)
 		swatch := lipgloss.NewStyle().Foreground(lipgloss.Color(t.Accent)).Render("██") +
 			lipgloss.NewStyle().Background(lipgloss.Color(t.BG)).Render("  ")
@@ -480,7 +480,7 @@ func (a *App) renderDetail(h int) string {
 	a.clampScroll(&a.songScroll, a.songCursor, len(a.songs), visible)
 	for i := a.songScroll; i < len(a.songs) && i < a.songScroll+visible; i++ {
 		s := a.songs[i]
-		y := lipgloss.Height(b.String())
+		y := lipgloss.Height(b.String()) - 1
 		a.addClick(sidebarWidth, y, a.width-2, y+1, ckSong, i)
 		playing := a.current != nil && a.current.ID == s.ID
 		num := fmt.Sprintf("%3d", s.Track)
@@ -621,6 +621,6 @@ func (a *App) renderHelp() string {
 	if a.status != "" {
 		return accentStyle.Render(fits(" "+a.status, a.width))
 	}
-	help := " tab views · enter play · space pause · n/p next/prev · ,/. seek · +/- vol · s shuffle · r repeat · o settings · / search · mouse supported · ? help · q quit"
+	help := " tab views · enter play · space pause · n/p next/prev · ,/. seek · +/- vol · shift+↑/↓ ±1% · s shuffle · r repeat · o settings · / search · mouse supported · ? help · q quit"
 	return dimStyle.Render(fits(help, a.width))
 }
