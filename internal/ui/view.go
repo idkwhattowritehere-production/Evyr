@@ -661,76 +661,92 @@ func (a *App) renderNowPlaying() string {
 		return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center,
 			dimStyle.Render("Nothing playing \u2014 open an album and press enter"))
 	}
-	state := "▶ playing"
+	state := "\u25b6 playing"
 	if a.paused {
-		state = "⏸ paused"
+		state = "\u23f8 paused"
 	}
-	cover := a.coverFor(a.current.CoverArt, "np"+a.current.ID, tileWidth, tileWidth/2)
+	cols := a.npCols()
+	cover := a.npCover(cols)
 	coverLines := strings.Split(cover, "\n")
-	leftW := tileWidth + 4
-
-	lyrW := a.width - leftW - 10
-	if lyrW < 20 {
-		lyrW = 20
-	}
-	if lyrW > 60 {
-		lyrW = 60
-	}
-	rows := a.height - 9
-	if rows < 16 {
-		rows = 16
-	}
-
 	left := append([]string{}, coverLines...)
 	left = append(left,
 		"",
-		titleStyle.Render(fits(a.current.Title, leftW-2)),
-		dimStyle.Render(fits(a.current.Artist, leftW-2)),
-		dimStyle.Render(state),
+		"  "+titleStyle.Render(fits(a.current.Title, cols-2)),
+		"  "+dimStyle.Render(fits(a.current.Artist, cols-2)),
+		"  "+dimStyle.Render(state),
 	)
-	right := a.lyricsWindow(rows, lyrW)
 
-	n := len(left)
-	if len(right) > n {
-		n = len(right)
-	}
-	for len(left) < n {
-		left = append(left, "")
-	}
-	for len(right) < n {
-		right = append(right, "")
-	}
-
-	innerW := leftW + 3 + lyrW
-	var lines []string
-	lines = append(lines, accentStyle.Render("♪ NOW PLAYING"))
-	lines = append(lines, "")
-	for i := 0; i < n; i++ {
-		line := fits(left[i], leftW+2) + " " + right[i]
-		pad := innerW - lipgloss.Width(line)
-		if pad < 0 {
-			pad = 0
+	lyrW := 44
+	if avail := a.width - (cols + 2) - lyrW; avail < 12 {
+		lyrW = a.width - (cols + 2) - 12
+		if lyrW < 20 {
+			lyrW = 20
 		}
-		lines = append(lines, line+strings.Repeat(" ", pad))
 	}
-	lines = append(lines, "", dimStyle.Render(" esc back · L reload lyrics"))
+	right := a.lyricsWindow(7, lyrW)
+
+	gap := strings.TrimSuffix(strings.Repeat(strings.Repeat(" ", 8)+"\n", len(left)), "\n")
+	content := lipgloss.JoinHorizontal(lipgloss.Center,
+		strings.Join(left, "\n"), gap, strings.Join(right, "\n"))
+	contentLines := strings.Split(content, "\n")
+
+	innerW := lipgloss.Width(content)
+	var lines []string
+	lines = append(lines, accentStyle.Render("\u266a NOW PLAYING"))
+	lines = append(lines, "")
+	lines = append(lines, contentLines...)
+	lines = append(lines, "", dimStyle.Render(" esc back \u00b7 L reload lyrics"))
 
 	boxW := innerW + 4
 	var b strings.Builder
-	b.WriteString(accentStyle.Render("┌"+strings.Repeat("─", boxW-2)+"┐") + "\n")
+	b.WriteString(accentStyle.Render("\u250c"+strings.Repeat("\u2500", boxW-2)+"\u2510") + "\n")
 	for _, l := range lines {
 		pad := innerW - lipgloss.Width(l)
 		if pad < 0 {
 			pad = 0
 		}
-		b.WriteString(accentStyle.Render("│") + " " + l + strings.Repeat(" ", pad) + " " + accentStyle.Render("│") + "\n")
+		b.WriteString(accentStyle.Render("\u2502") + " " + l + strings.Repeat(" ", pad) + " " + accentStyle.Render("\u2502") + "\n")
 	}
-	b.WriteString(accentStyle.Render("└" + strings.Repeat("─", boxW-2) + "┘"))
+	b.WriteString(accentStyle.Render("\u2514" + strings.Repeat("\u2500", boxW-2) + "\u2518"))
 	return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, b.String())
+}
+
+// npCols returns the cover width (in cells) used on the Now Playing screen.
+func (a *App) npCols() int {
+	cols := 32
+	if a.height < 27 || a.width < 96 {
+		cols = 24
+	}
+	return cols
+}
+
+// npCover returns the big Now Playing cover, falling back to a placeholder
+// while the full-size render is loading.
+func (a *App) npCover(cols int) string {
+	if a.current == nil {
+		return ""
+	}
+	if art := a.covers[fmt.Sprintf("np%d:%s", cols, a.current.CoverArt)]; art != "" {
+		return art
+	}
+	if a.current.CoverArt == "" {
+		return cachedPlaceholder("np:"+a.current.ID, cols)
+	}
+	return placeholderCover("np:"+a.current.CoverArt, cols)
 }
 
 func (a *App) activeLyricIdx() int {
 	if len(a.lyrics) == 0 {
+		return -1
+	}
+	synced := false
+	for _, l := range a.lyrics {
+		if l.Time > 0 {
+			synced = true
+			break
+		}
+	}
+	if !synced {
 		return -1
 	}
 	active := -1
@@ -745,45 +761,42 @@ func (a *App) activeLyricIdx() int {
 }
 
 func (a *App) lyricsWindow(rows, w int) []string {
-	out := []string{}
-	if a.lyricsLoading {
-		out = append(out, dimStyle.Render("  Loading lyrics "+spinner[a.spinner%len(spinner)]))
-	} else if a.lyricsErr != "" {
-		out = append(out, dimStyle.Render("  No lyrics ("+a.lyricsErr+")"))
-	} else if len(a.lyrics) == 0 {
-		out = append(out, dimStyle.Render("  No lyrics"))
+	out := make([]string, rows)
+	mid := rows / 2
+	switch {
+	case a.lyricsLoading:
+		out[mid] = dimStyle.Render("  Loading lyrics " + spinner[a.spinner%len(spinner)])
+		return out
+	case a.lyricsErr != "":
+		out[mid] = dimStyle.Render("  No lyrics (" + a.lyricsErr + ")")
+		return out
+	case len(a.lyrics) == 0:
+		out[mid] = dimStyle.Render("  No lyrics found")
+		return out
 	}
-	visible := rows - 1
-	if visible < 1 {
-		visible = 1
+	active := a.activeLyricIdx()
+	start := 0
+	if active >= 0 {
+		start = active - mid
 	}
-	if len(a.lyrics) > 0 {
-		active := a.activeLyricIdx()
-		start := 0
-		if active >= 0 {
-			start = active - visible/2
-		}
-		if start > len(a.lyrics)-visible {
-			start = len(a.lyrics) - visible
-		}
-		if start < 0 {
-			start = 0
-		}
-		out = nil
-		for i := start; i < len(a.lyrics) && i < start+visible; i++ {
-			text := fits(a.lyrics[i].Text, w)
-			switch {
-			case i == active:
-				out = append(out, accentStyle.Render(text))
-			case i < active:
-				out = append(out, titleStyle.Render(text))
-			default:
-				out = append(out, dimStyle.Render(text))
-			}
-		}
+	if start < 0 {
+		start = 0
 	}
-	for len(out) < rows {
-		out = append(out, "")
+	activeSty := accentStyle.Copy().Bold(true)
+	for i := 0; i < rows; i++ {
+		idx := start + i
+		if idx < 0 || idx >= len(a.lyrics) {
+			continue
+		}
+		text := fits(a.lyrics[idx].Text, w-2)
+		switch {
+		case idx == active:
+			out[i] = activeSty.Render("\u266a " + text)
+		case active >= 0 && idx < active:
+			out[i] = titleStyle.Render(text)
+		default:
+			out[i] = dimStyle.Render(text)
+		}
 	}
 	return out
 }

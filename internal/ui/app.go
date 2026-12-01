@@ -532,6 +532,33 @@ func (a *App) coverCmd(key string, size int, cols int) tea.Cmd {
 	}
 }
 
+// loadNPCoverCmd fetches and renders a large cover for the Now Playing screen,
+// cached under a dedicated "np<cols>:" key so the small tile render stays intact.
+func (a *App) loadNPCoverCmd() tea.Cmd {
+	if a.current == nil {
+		return nil
+	}
+	cols := a.npCols()
+	key := fmt.Sprintf("np%d:%s", cols, a.current.CoverArt)
+	if a.current.CoverArt == "" || a.covers[key] != "" || a.coverPending[key] {
+		return nil
+	}
+	a.coverPending[key] = true
+	artID := a.current.CoverArt
+	client := a.client
+	return func() tea.Msg {
+		data, _, err := client.FetchImage(artID, 600)
+		if err != nil {
+			return coverMsg{key: key, art: ""}
+		}
+		art, ok := renderCover(data, cols)
+		if !ok {
+			return coverMsg{key: key, art: ""}
+		}
+		return coverMsg{key: key, art: art}
+	}
+}
+
 func (a *App) ensureCovers(keys []string, size, cols int) tea.Cmd {
 	var cmds []tea.Cmd
 	for _, k := range keys {
@@ -596,7 +623,7 @@ func (a *App) playQueue(index int) tea.Cmd {
 	go func() {
 		_ = client.Scrobble(id)
 	}()
-	return a.loadLyricsCmd()
+	return tea.Batch(a.loadLyricsCmd(), a.loadNPCoverCmd())
 }
 
 func (a *App) MediaState() mediaState {
@@ -830,7 +857,7 @@ func (a *App) switchView(v viewKind) tea.Cmd {
 		a.themeCursor = a.themeIdx
 	case viewNowPlaying:
 		if a.current != nil {
-			cmd := a.ensureCovers([]string{a.current.CoverArt}, 300, tileWidth)
+			cmd := a.loadNPCoverCmd()
 			if a.lyricsTrackID != a.current.ID {
 				return tea.Batch(cmd, a.loadLyricsCmd())
 			}
