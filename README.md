@@ -13,7 +13,9 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 - **Streaming with transcoding** — streams mp3 (`format=mp3`, 320 kbps) so any source format works; seeking uses HTTP Range requests for mp3 sources (server-side `timeOffset` as fallback)
 - **Library browsing** — Recently added albums, artists, playlists (with covers), all tracks tab, full-text search (songs as list + albums)
 - **Sorting** — `ctrl+t` opens a centered modal to pick a sort order for the current tab
-- **Themes** — built-in presets: spotify, gruvbox, dracula, github, everforest, material, matrix, nord, tokyonight; accent color and terminal background (via OSC 11)
+- **Themes** — built-in presets: spotify, gruvbox, dracula, github, everforest, material, matrix, nord, tokyonight, plus a **custom theme** editor (pick background and accent from swatches, readable colors are derived automatically)
+- **Now Playing screen** — press `L` for a full-screen view: cover, title and artist on the left, **synced lyrics from LRCLIB** on the right with a karaoke-style highlighted line that stays centered as the song plays (plain, unsynced lyrics supported too)
+- **System media integration** — on Linux the app registers as an MPRIS2 player (control playback from your desktop media menu), on Windows the media keys (play/pause, next, prev, stop) work globally
 - **Mouse support** — click sidebar, album/song cards, theme list, player buttons; scroll with the wheel
 - **Scrobbling** — plays are submitted to the server
 
@@ -63,6 +65,7 @@ Run `navidrome-tui`, then:
 | `shift+↑` / `shift+↓` | Volume up / down (1% step) |
 | `s` / `r` | Shuffle / repeat mode |
 | `/` | Search |
+| `L` | Now Playing screen (lyrics via LRCLIB, karaoke scroll) |
 | `esc` | Back |
 | `?` | Help |
 | `q` | Quit |
@@ -74,6 +77,8 @@ main.go                  entry point
 internal/config/         config load/save
 internal/subsonic/       Subsonic API client (auth token+salt, streaming, covers)
 internal/player/         audio engine: miniaudio output + streaming mp3 decode
+internal/lrclib/         LRCLIB client: synced/plain lyrics fetching and LRC parsing
+internal/media/          OS media integration: MPRIS2 (Linux), media hotkeys (Windows)
 internal/ui/             Bubble Tea app: views, cover renderer, login form
 ```
 

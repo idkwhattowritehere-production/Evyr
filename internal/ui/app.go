@@ -14,6 +14,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/config"
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/lrclib"
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/media"
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/player"
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
 )
@@ -28,6 +30,8 @@ const (
 	viewSearch
 	viewSettings
 	viewAlbumDetail
+	viewNowPlaying
+	viewCustom
 )
 
 var navItems = []string{"Home", "Artists", "Playlists", "Tracks", "Search", "Settings"}
@@ -182,6 +186,15 @@ type App struct {
 	sortOpen        bool
 	sortCursor      int
 
+	customRow    int
+	customBGIdx  int
+	customAccIdx int
+
+	lyrics        []lrclib.Line
+	lyricsTrackID string
+	lyricsLoading bool
+	lyricsErr     string
+
 	search      textinput.Model
 	searchTyped bool
 	searchPane  int
@@ -234,6 +247,9 @@ func NewApp(cfg *config.Config, client *subsonic.Client, pl *player.Player, init
 	if cfg != nil {
 		if cfg.Volume > 0 && cfg.Volume <= 100 {
 			a.volume = cfg.Volume
+		}
+		if cfg.CustomBG != "" && cfg.CustomAccent != "" {
+			SetCustomColors(cfg.CustomBG, cfg.CustomAccent)
 		}
 		a.themeIdx = themeIndex(cfg.Theme)
 	}
@@ -334,6 +350,15 @@ type searchMsg struct {
 	token   int
 }
 type tracksMsg struct{ songs []subsonic.Song }
+type lyricsMsg struct {
+	id    string
+	lines []lrclib.Line
+	err   error
+}
+
+type MediaMsg string
+
+type mediaState = media.State
 type playlistCoverMsg struct {
 	id    string
 	art   string
@@ -571,6 +596,53 @@ func (a *App) playQueue(index int) tea.Cmd {
 	go func() {
 		_ = client.Scrobble(id)
 	}()
+	return a.loadLyricsCmd()
+}
+
+func (a *App) MediaState() mediaState {
+	st := mediaState{}
+	if a.current != nil {
+		st.Title = a.current.Title
+		st.Artist = a.current.Artist
+		st.Album = a.current.Album
+		st.Duration = a.duration
+		st.Position = a.position
+		st.Playing = true
+		st.Paused = a.paused
+		if a.client != nil && a.current.CoverArt != "" {
+			if u, err := a.client.CoverURL(a.current.CoverArt, 300); err == nil {
+				st.ArtURL = u
+			}
+		}
+	}
+	return st
+}
+
+func (a *App) mediaAction(action string) tea.Cmd {
+	switch action {
+	case "playpause":
+		a.togglePause()
+	case "pause":
+		if a.player != nil && !a.paused {
+			a.player.Pause()
+			a.paused = true
+		}
+	case "play":
+		if a.player != nil && a.paused {
+			a.paused = a.player.Toggle()
+		}
+	case "next":
+		return a.next(false)
+	case "prev":
+		return a.prev()
+	case "stop":
+		if a.player != nil {
+			a.player.Stop()
+		}
+		a.current = nil
+		a.paused = false
+		a.position = 0
+	}
 	return nil
 }
 
@@ -756,6 +828,14 @@ func (a *App) switchView(v viewKind) tea.Cmd {
 		return textinput.Blink
 	case viewSettings:
 		a.themeCursor = a.themeIdx
+	case viewNowPlaying:
+		if a.current != nil {
+			cmd := a.ensureCovers([]string{a.current.CoverArt}, 300, tileWidth)
+			if a.lyricsTrackID != a.current.ID {
+				return tea.Batch(cmd, a.loadLyricsCmd())
+			}
+			return cmd
+		}
 	}
 	return nil
 }
@@ -930,10 +1010,16 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		a.playlists = m.playlists
 		a.playlistsOrigin = append([]subsonic.Playlist{}, m.playlists...)
 		var cmds []tea.Cmd
+		var keys []string
 		for _, pl := range a.playlists {
 			if pl.CoverArt == "" {
 				cmds = append(cmds, a.loadPlaylistCoverCmd(pl.ID))
+			} else {
+				keys = append(keys, pl.CoverArt)
 			}
+		}
+		if cmd := a.ensureCovers(keys, 300, tileWidth); cmd != nil {
+			cmds = append(cmds, cmd)
 		}
 		if len(cmds) == 0 {
 			return a, nil
@@ -951,11 +1037,26 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if a.playlists[i].ID == m.id {
 				a.playlists[i].CoverArt = m.art
 			}
-			if i < len(a.playlistsOrigin) && a.playlistsOrigin[i].ID == m.id {
+		}
+		for i := range a.playlistsOrigin {
+			if a.playlistsOrigin[i].ID == m.id {
 				a.playlistsOrigin[i].CoverArt = m.art
 			}
 		}
 		return a, a.ensureCovers([]string{m.art}, 300, tileWidth)
+
+	case lyricsMsg:
+		a.lyricsLoading = false
+		if a.current != nil && a.current.ID == m.id {
+			if m.err != nil {
+				a.lyrics = nil
+				a.lyricsErr = m.err.Error()
+			} else {
+				a.lyrics = m.lines
+				a.lyricsErr = ""
+			}
+		}
+		return a, nil
 
 	case tracksMsg:
 		a.allSongs = m.songs
@@ -999,6 +1100,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case trackEndedMsg:
 		return a, a.next(true)
+
+	case MediaMsg:
+		return a, a.mediaAction(string(m))
 
 	case tea.KeyMsg:
 		return a.handleKey(m)
@@ -1083,6 +1187,11 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if len(sortOptions(a.view)) > 0 {
 			a.sortCursor = a.currentSortIdx()
 			a.sortOpen = true
+		}
+		return a, nil
+	case "L":
+		if a.current != nil {
+			return a, a.switchView(viewNowPlaying)
 		}
 		return a, nil
 	case "?":
@@ -1181,6 +1290,10 @@ func (a *App) contentKey(key string) tea.Cmd {
 		return a.handleTracksKey(key)
 	case viewSettings:
 		return a.handleSettingsKey(key)
+	case viewCustom:
+		return a.handleCustomKey(key)
+	case viewNowPlaying:
+		return a.handleNowPlayingKey(key)
 	case viewAlbumDetail:
 		return a.handleSongKey(key)
 	}
@@ -1254,7 +1367,27 @@ func (a *App) dispatchClick(c click) (tea.Model, tea.Cmd) {
 		return a, a.next(false)
 	case ckTheme:
 		a.themeCursor = c.idx
+		if themes[c.idx].Name == "custom" {
+			a.customRow = 0
+			bg, acc := CustomColors()
+			for i, c := range bgOptions {
+				if c == bg {
+					a.customBGIdx = i
+				}
+			}
+			for i, c := range accentOptions {
+				if c == acc {
+					a.customAccIdx = i
+				}
+			}
+			a.view = viewCustom
+			return a, nil
+		}
 		return a, a.applyThemeIdx(c.idx)
+	case ckCustomBG:
+		a.customBGIdx = c.idx
+	case ckCustomAcc:
+		a.customAccIdx = c.idx
 	case ckSortOption:
 		a.setSortIdx(c.idx)
 		a.applySort()
@@ -1372,9 +1505,65 @@ func (a *App) handleSettingsKey(key string) tea.Cmd {
 			a.themeCursor++
 		}
 	case "enter":
+		if themes[a.themeCursor].Name == "custom" {
+			a.customRow = 0
+			for i, c := range bgOptions {
+				if c == customTheme.BG {
+					a.customBGIdx = i
+				}
+			}
+			for i, c := range accentOptions {
+				if c == customTheme.Accent {
+					a.customAccIdx = i
+				}
+			}
+			a.view = viewCustom
+			return nil
+		}
 		return a.applyThemeIdx(a.themeCursor)
 	case "esc":
 		return a.goBack()
+	}
+	return nil
+}
+
+func (a *App) handleCustomKey(key string) tea.Cmd {
+	switch key {
+	case "up", "k":
+		a.customRow = 0
+	case "down", "j":
+		a.customRow = 1
+	case "left", "h":
+		if a.customRow == 0 {
+			if a.customBGIdx > 0 {
+				a.customBGIdx--
+			}
+		} else if a.customAccIdx > 0 {
+			a.customAccIdx--
+		}
+	case "right", "l":
+		if a.customRow == 0 {
+			if a.customBGIdx < len(bgOptions)-1 {
+				a.customBGIdx++
+			}
+		} else if a.customAccIdx < len(accentOptions)-1 {
+			a.customAccIdx++
+		}
+	case "enter":
+		bg, acc := bgOptions[a.customBGIdx], accentOptions[a.customAccIdx]
+		SetCustomColors(bg, acc)
+		a.themeIdx = themeIndex("custom")
+		currentThemeIdx = a.themeIdx
+		if a.cfg != nil {
+			a.cfg.Theme = "custom"
+			a.cfg.CustomBG = bg
+			a.cfg.CustomAccent = acc
+			_ = config.Save(a.cfg)
+		}
+		a.setStatus("Custom theme: %s / %s", bg, acc)
+		return setBGCmd(bg)
+	case "esc":
+		a.view = viewSettings
 	}
 	return nil
 }
@@ -1425,6 +1614,34 @@ func (a *App) handleTracksKey(key string) tea.Cmd {
 		return a.goBack()
 	}
 	return nil
+}
+
+func (a *App) handleNowPlayingKey(key string) tea.Cmd {
+	if key == "esc" {
+		a.view = a.prevView
+		return nil
+	}
+	if key == "L" {
+		if a.current != nil && a.lyricsTrackID != a.current.ID {
+			return a.loadLyricsCmd()
+		}
+	}
+	return nil
+}
+
+func (a *App) loadLyricsCmd() tea.Cmd {
+	s := a.current
+	if s == nil {
+		return nil
+	}
+	a.lyrics = nil
+	a.lyricsErr = ""
+	a.lyricsLoading = true
+	a.lyricsTrackID = s.ID
+	return func() tea.Msg {
+		lines, err := lrclib.Fetch(s.Artist, s.Title, s.Album, time.Duration(s.Duration)*time.Second)
+		return lyricsMsg{id: s.ID, lines: lines, err: err}
+	}
 }
 
 func (a *App) handleSongKey(key string) tea.Cmd {

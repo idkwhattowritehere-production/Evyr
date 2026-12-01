@@ -1,0 +1,181 @@
+package ui
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/lrclib"
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
+)
+
+func TestSetCustomColorsDarkBackground(t *testing.T) {
+	SetCustomColors("#121212", "#7aa2f7")
+	bg, acc := CustomColors()
+	if bg != "#121212" || acc != "#7aa2f7" {
+		t.Fatalf("colors not stored: %s / %s", bg, acc)
+	}
+	if customTheme.FG != "#f2f2f2" {
+		t.Fatalf("dark bg must pick light fg, got %s", customTheme.FG)
+	}
+}
+
+func TestSetCustomColorsLightBackground(t *testing.T) {
+	SetCustomColors("#f5f5f5", "#1DB954")
+	if customTheme.FG != "#1a1a1a" {
+		t.Fatalf("light bg must pick dark fg, got %s", customTheme.FG)
+	}
+	SetCustomColors("#121212", "#1DB954")
+}
+
+func TestCustomThemeInThemeList(t *testing.T) {
+	idx := themeIndex("custom")
+	if idx < 0 || idx >= len(themes) {
+		t.Fatalf("custom theme missing from list: %d of %d", idx, len(themes))
+	}
+	if themes[idx].Name != "custom" {
+		t.Fatalf("wrong entry: %+v", themes[idx])
+	}
+	if themes[len(themes)-1].Name != "custom" {
+		t.Fatal("custom theme must be last")
+	}
+}
+
+func TestCustomSwatchClicks(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 120, 30
+	a.view = viewCustom
+	a.customBGIdx, a.customAccIdx = 0, 0
+	_ = a.renderCustom()
+
+	var bgZone, accZone *click
+	for i := range a.clicks {
+		if a.clicks[i].kind == ckCustomBG && bgZone == nil {
+			bgZone = &a.clicks[i]
+		}
+		if a.clicks[i].kind == ckCustomAcc && accZone == nil {
+			accZone = &a.clicks[i]
+		}
+	}
+	if bgZone == nil || accZone == nil {
+		t.Fatalf("swatch click zones missing (bg=%v acc=%v)", bgZone, accZone)
+	}
+	if bgZone.idx != 0 || accZone.idx != 0 {
+		t.Fatalf("zone indexes wrong: %d / %d", bgZone.idx, accZone.idx)
+	}
+	a.dispatchClick(click{kind: ckCustomBG, idx: 3})
+	if a.customBGIdx != 3 {
+		t.Fatalf("bg swatch click ignored: %d", a.customBGIdx)
+	}
+	a.dispatchClick(click{kind: ckCustomAcc, idx: 2})
+	if a.customAccIdx != 2 {
+		t.Fatalf("accent swatch click ignored: %d", a.customAccIdx)
+	}
+}
+
+func TestCustomApplyViaKeys(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 120, 30
+	a.view = viewCustom
+	a.customBGIdx, a.customAccIdx = 2, 4
+	a.handleCustomKey("enter")
+	bg, acc := CustomColors()
+	if bg != bgOptions[2] || acc != accentOptions[4] {
+		t.Fatalf("custom apply failed: %s / %s", bg, acc)
+	}
+	if a.themeIdx != themeIndex("custom") {
+		t.Fatal("themeIdx must point at custom")
+	}
+}
+
+func TestCustomThemeClickOpensEditor(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 30
+	a.view = viewSettings
+	_ = a.renderSettings()
+	a.dispatchClick(click{kind: ckTheme, idx: themeIndex("custom")})
+	if a.view != viewCustom {
+		t.Fatalf("click on custom must open editor, got view %v", a.view)
+	}
+	if !strings.Contains(stripA(a.renderCustom()), "CUSTOM THEME") {
+		t.Fatal("custom editor not rendered")
+	}
+}
+
+func TestNowPlayingKaraokeActiveLine(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 120, 30
+	a.view = viewNowPlaying
+	a.current = &subsonic.Song{ID: "s1", Title: "Song", Artist: "Artist", Album: "Album", Duration: 200}
+	a.lyrics = []lrclib.Line{
+		{Time: 0, Text: "one"},
+		{Time: 4 * time.Second, Text: "two"},
+		{Time: 8 * time.Second, Text: "three"},
+		{Time: 12 * time.Second, Text: "four"},
+		{Time: 16 * time.Second, Text: "five"},
+		{Time: 20 * time.Second, Text: "six"},
+		{Time: 24 * time.Second, Text: "seven"},
+		{Time: 28 * time.Second, Text: "eight"},
+	}
+	a.position = 17 * time.Second
+	a.lyricsTrackID = "s1"
+	out := stripA(a.renderNowPlaying(6))
+	if !strings.Contains(out, "five") {
+		t.Fatal("active line missing")
+	}
+	if !strings.Contains(out, "four") || !strings.Contains(out, "six") {
+		t.Fatal("window must keep lines around the active one")
+	}
+	if strings.Contains(out, "one") || strings.Contains(out, "eight") {
+		t.Fatal("window must scroll so the active line stays centered")
+	}
+}
+
+func TestNowPlayingNothingPlaying(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 30
+	out := stripA(a.renderNowPlaying(20))
+	if !strings.Contains(out, "Nothing playing") {
+		t.Fatalf("empty state missing: %q", out)
+	}
+}
+
+func TestNowPlayingViewLineCount(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 30
+	a.showLogin = false
+	a.view = viewNowPlaying
+	a.current = &subsonic.Song{ID: "s", Title: "T", Artist: "A", Duration: 100}
+	m, _ := a.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
+	out := m.(*App).View()
+	if lines := strings.Split(stripA(out), "\n"); len(lines) != 30 {
+		t.Fatalf("expected 30 lines, got %d", len(lines))
+	}
+}
+
+func TestLKeyOpensNowPlaying(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 30
+	a.showLogin = false
+	a.view = viewHome
+	a.current = &subsonic.Song{ID: "s", Title: "T", Artist: "A", Duration: 100}
+	m, _ := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'L'}})
+	if m.(*App).view != viewNowPlaying {
+		t.Fatalf("L must open Now Playing, got %v", m.(*App).view)
+	}
+}
+
+func TestLowercaseLNavigatesGrid(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 30
+	a.showLogin = false
+	a.view = viewHome
+	a.albums = []subsonic.Album{{ID: "1"}, {ID: "2"}}
+	a.albumCursor = 0
+	m, _ := a.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	if m.(*App).albumCursor != 1 {
+		t.Fatalf("lowercase l must move grid cursor right, got %d", m.(*App).albumCursor)
+	}
+}

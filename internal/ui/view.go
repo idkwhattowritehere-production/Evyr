@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 )
@@ -23,6 +24,8 @@ const (
 	ckBtnNext
 	ckTheme
 	ckSortOption
+	ckCustomBG
+	ckCustomAcc
 )
 
 type click struct {
@@ -162,6 +165,10 @@ func (a *App) renderContent(h int) string {
 	case viewSettings:
 		header = headerStyle.Render("  SETTINGS")
 		body = a.renderSettings()
+	case viewCustom:
+		return a.renderCustom()
+	case viewNowPlaying:
+		return a.renderNowPlaying(h)
 	}
 	out := header + "\n" + body
 	return lipgloss.NewStyle().Width(a.contentWidth()).MaxHeight(h).Render(out)
@@ -601,6 +608,153 @@ func (a *App) clampScroll(scroll *int, cursor, total, visible int) {
 	if *scroll < 0 {
 		*scroll = 0
 	}
+}
+
+func (a *App) renderCustom() string {
+	var b strings.Builder
+	b.WriteString(headerStyle.Render("  CUSTOM THEME") + "\n\n")
+	b.WriteString(dimStyle.Render("  Background") + "\n")
+	swatchW := 12
+	{
+		var cells []string
+		for i, c := range bgOptions {
+			sty := lipgloss.NewStyle().Background(lipgloss.Color(c)).Foreground(lipgloss.Color(c))
+			label := fmt.Sprintf("%-*s", swatchW, c)
+			if i == a.customBGIdx {
+				cells = append(cells, accentStyle.Render("\u25b8 "+sty.Render(label)))
+			} else {
+				cells = append(cells, "  "+sty.Render(label))
+			}
+		}
+		b.WriteString("  " + strings.Join(cells, " ") + "\n\n")
+	}
+	for i := range bgOptions {
+		x0 := sidebarWidth + 2 + i*(swatchW+3)
+		a.addClick(x0, 4, x0+swatchW+1, 5, ckCustomBG, i)
+	}
+	b.WriteString(dimStyle.Render("  Accent") + "\n")
+	{
+		var cells []string
+		for i, c := range accentOptions {
+			sty := lipgloss.NewStyle().Foreground(lipgloss.Color(c))
+			label := fmt.Sprintf("%-*s", swatchW, c)
+			if i == a.customAccIdx {
+				cells = append(cells, accentStyle.Render("\u25b8 "+sty.Render(label)))
+			} else {
+				cells = append(cells, "  "+sty.Render(label))
+			}
+		}
+		b.WriteString("  " + strings.Join(cells, " ") + "\n\n")
+	}
+	for i := range accentOptions {
+		x0 := sidebarWidth + 2 + i*(swatchW+3)
+		a.addClick(x0, 7, x0+swatchW+1, 8, ckCustomAcc, i)
+	}
+	b.WriteString(dimStyle.Render("  ←/→ change · ↑/→ row · enter apply · esc back"))
+	return lipgloss.NewStyle().Width(a.contentWidth()).Render(b.String())
+}
+
+func (a *App) renderNowPlaying(h int) string {
+	w := a.contentWidth()
+	if a.current == nil {
+		return lipgloss.NewStyle().MaxHeight(h).Render(dimStyle.Render("  Nothing playing \u2014 press L from a track"))
+	}
+	state := "▶ playing"
+	if a.paused {
+		state = "⏸ paused"
+	}
+	cover := a.coverFor(a.current.CoverArt, "np"+a.current.ID, tileWidth, tileWidth/2)
+	coverLines := strings.Split(cover, "\n")
+	leftW := tileWidth + 4
+	var left []string
+	left = append(left, coverLines...)
+	left = append(left,
+		"",
+		titleStyle.Render(fits(a.current.Title, leftW-2)),
+		dimStyle.Render(fits(a.current.Artist, leftW-2)),
+		dimStyle.Render(state),
+	)
+
+	lyrW := w - leftW - 2
+	if lyrW < 20 {
+		lyrW = 20
+	}
+	right := a.lyricsWindow(h-1, lyrW)
+
+	n := len(left)
+	if len(right) > n {
+		n = len(right)
+	}
+	for len(left) < n {
+		left = append(left, "")
+	}
+	for len(right) < n {
+		right = append(right, "")
+	}
+	var b strings.Builder
+	for i := 0; i < n && i < h; i++ {
+		b.WriteString(fits(left[i], leftW+2) + " " + right[i] + "\n")
+	}
+	return lipgloss.NewStyle().MaxHeight(h).Render(b.String())
+}
+
+func (a *App) activeLyricIdx() int {
+	if len(a.lyrics) == 0 {
+		return -1
+	}
+	active := -1
+	for i, l := range a.lyrics {
+		if l.Time <= a.position+300*time.Millisecond {
+			active = i
+		} else {
+			break
+		}
+	}
+	return active
+}
+
+func (a *App) lyricsWindow(rows, w int) []string {
+	out := []string{}
+	if a.lyricsLoading {
+		out = append(out, dimStyle.Render("  Loading lyrics "+spinner[a.spinner%len(spinner)]))
+	} else if a.lyricsErr != "" {
+		out = append(out, dimStyle.Render("  No lyrics ("+a.lyricsErr+")"))
+	} else if len(a.lyrics) == 0 {
+		out = append(out, dimStyle.Render("  No lyrics"))
+	}
+	visible := rows - 1
+	if visible < 1 {
+		visible = 1
+	}
+	if len(a.lyrics) > 0 {
+		active := a.activeLyricIdx()
+		start := 0
+		if active >= 0 {
+			start = active - visible/2
+		}
+		if start > len(a.lyrics)-visible {
+			start = len(a.lyrics) - visible
+		}
+		if start < 0 {
+			start = 0
+		}
+		out = nil
+		for i := start; i < len(a.lyrics) && i < start+visible; i++ {
+			text := fits(a.lyrics[i].Text, w)
+			switch {
+			case i == active:
+				out = append(out, accentStyle.Render(text))
+			case i < active:
+				out = append(out, titleStyle.Render(text))
+			default:
+				out = append(out, dimStyle.Render(text))
+			}
+		}
+	}
+	for len(out) < rows {
+		out = append(out, "")
+	}
+	return out
 }
 
 func (a *App) renderSortModal() string {

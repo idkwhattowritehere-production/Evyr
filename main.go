@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/config"
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/media"
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/player"
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/ui"
@@ -25,6 +26,9 @@ func main() {
 	app := ui.NewApp(cfg, client, pl, initErr)
 	p := tea.NewProgram(app, tea.WithAltScreen(), tea.WithMouseCellMotion())
 	app.SetProgram(p)
+	media.Start(app.MediaState, func(action string) {
+		p.Send(ui.MediaMsg(action))
+	})
 
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)

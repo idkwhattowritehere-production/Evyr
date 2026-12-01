@@ -9,11 +9,13 @@ import (
 )
 
 type Config struct {
-	ServerURL string `json:"server_url"`
-	Username  string `json:"username"`
-	Password  string `json:"password"`
-	Volume    int    `json:"volume"`
-	Theme     string `json:"theme,omitempty"`
+	ServerURL    string `json:"server_url"`
+	Username     string `json:"username"`
+	Password     string `json:"password"`
+	Volume       int    `json:"volume"`
+	Theme        string `json:"theme,omitempty"`
+	CustomBG     string `json:"custom_bg,omitempty"`
+	CustomAccent string `json:"custom_accent,omitempty"`
 }
 
 func Dir() (string, error) {

@@ -1,6 +1,10 @@
 package ui
 
 import (
+	"fmt"
+	"math"
+	"strconv"
+
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -76,3 +80,71 @@ func CurrentThemeBG() string {
 }
 
 func themeIdxSafe() int { return currentThemeIdx }
+
+var customTheme = Theme{Name: "custom", Accent: "#1DB954", BG: "#121212", FG: "#f2f2f2", Dim: "#8a8f98", Sel: "#0d0d0d"}
+
+var bgOptions = []string{"#121212", "#000000", "#1a1b26", "#1e1e2e", "#282828", "#2e3440", "#2f383e", "#f5f5f5"}
+var accentOptions = []string{"#1DB954", "#a7c080", "#88c0d0", "#7aa2f7", "#bd93f9", "#f38ba8", "#fabd2f", "#00ff41", "#ff6b6b", "#80cbc4"}
+
+func init() {
+	themes = append(themes, customTheme)
+}
+
+func hexRGB(hex string) (int, int, int, bool) {
+	if len(hex) != 7 || hex[0] != '#' {
+		return 0, 0, 0, false
+	}
+	v, err := strconv.ParseUint(hex[1:], 16, 32)
+	if err != nil {
+		return 0, 0, 0, false
+	}
+	return int(v >> 16 & 0xFF), int(v >> 8 & 0xFF), int(v & 0xFF), true
+}
+
+func lum(hex string) float64 {
+	r, g, b, ok := hexRGB(hex)
+	if !ok {
+		return 0
+	}
+	const lin = 1 / 12.92
+	conv := func(c int) float64 {
+		f := float64(c) / 255
+		if f <= 0.04045 {
+			return f * lin
+		}
+		return math.Pow((f+0.055)/1.055, 2.4)
+	}
+	return 0.2126*conv(r) + 0.7152*conv(g) + 0.0722*conv(b)
+}
+
+func blend(a, b string, t float64) string {
+	ar, ag, ab, ok1 := hexRGB(a)
+	br, bg, bb, ok2 := hexRGB(b)
+	if !ok1 || !ok2 {
+		return a
+	}
+	mix := func(x, y int) int {
+		return int(float64(x)*(1-t) + float64(y)*t)
+	}
+	return fmt.Sprintf("#%02x%02x%02x", mix(ar, br), mix(ag, bg), mix(ab, bb))
+}
+
+// SetCustomColors rebuilds the custom theme around the chosen background and
+// accent, applying readable foreground/dim/sel colors automatically.
+func SetCustomColors(bg, accentHex string) {
+	if lum(bg) < 0.5 {
+		customTheme.FG = "#f2f2f2"
+		customTheme.Dim = blend(bg, "#ffffff", 0.45)
+	} else {
+		customTheme.FG = "#1a1a1a"
+		customTheme.Dim = blend(bg, "#000000", 0.45)
+	}
+	customTheme.BG = bg
+	customTheme.Accent = accentHex
+	customTheme.Sel = blend(bg, "#000000", 0.3)
+	applyTheme(customTheme)
+}
+
+func CustomColors() (string, string) {
+	return customTheme.BG, customTheme.Accent
+}
