@@ -17,6 +17,15 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 - **Mouse support** — click sidebar, album/song cards, theme list, player buttons; scroll with the wheel
 - **Scrobbling** — plays are submitted to the server
 
+## Screenshots
+
+| | |
+|---|---|
+| ![Home page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Homepage.png) | ![Artist page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Artistpage.png) |
+| ![Playlists page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Playlistpage.png) | ![Tracks page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Trackspage.png) |
+| ![Search page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Seatchpage.png) | ![Sort modal](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Sortpage.png) |
+| ![Settings page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Settingspage.png) | |
+
 ## Install
 
 Ready-to-use binaries are published on the [releases page](https://github.com/idkwhattowritehere-production/navidrome-tui/releases) —
