@@ -2,6 +2,7 @@ package ui
 
 import (
 	"fmt"
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
@@ -21,6 +22,7 @@ const (
 	ckBtnPlay
 	ckBtnNext
 	ckTheme
+	ckSortOption
 )
 
 type click struct {
@@ -38,6 +40,10 @@ func (a *App) View() string {
 		return ""
 	}
 	a.clicks = nil
+
+	if a.sortOpen && len(sortOptions(a.view)) > 0 {
+		return a.renderSortModal()
+	}
 
 	var view string
 	if a.showLogin {
@@ -89,7 +95,11 @@ func (a *App) renderSidebar(h int) string {
 	for i, item := range navItems {
 		clickY := 2 + i
 		a.addClick(0, clickY, sidebarWidth, clickY+1, ckNav, i)
-		isActive := a.view == viewKind(i) || (i == 4 && a.view == viewSettings)
+		active := a.view
+		if active == viewAlbumDetail {
+			active = a.prevView
+		}
+		isActive := active == viewKind(i)
 		cursor := "  "
 		if a.sideCursor == i {
 			cursor = "▸ "
@@ -142,7 +152,10 @@ func (a *App) renderContent(h int) string {
 		body = a.renderArtistList()
 	case viewPlaylists:
 		header = headerStyle.Render("  PLAYLISTS")
-		body = a.renderPlaylistList()
+		body = a.renderPlaylistGrid(h-2, 1)
+	case viewTracks:
+		header = headerStyle.Render("  TRACKS")
+		body = a.renderSongList(a.allSongs, &a.tracksCursor, &a.tracksScroll, h-2, 1)
 	case viewSearch:
 		header = headerStyle.Render("  SEARCH")
 		body = a.renderSearch(h)
@@ -250,24 +263,82 @@ func (a *App) renderArtistList() string {
 	return strings.Join(out, "\n")
 }
 
-func (a *App) renderPlaylistList() string {
+func (a *App) renderPlaylistGrid(maxRows, baseY int) string {
 	if len(a.playlists) == 0 {
 		return a.loadingLine()
 	}
-	visible := a.listVisibleRows()
-	a.clampScroll(&a.plScroll, a.plCursor, len(a.playlists), visible)
+	tileH := a.tileW / 2
+	cols := a.gridCols()
+	rows := (len(a.playlists) + cols - 1) / cols
+	visible := (maxRows + tileH + 1) / (tileH + 3)
+	if visible < 1 {
+		visible = 1
+	}
+	a.clampScroll(&a.plScroll, a.plCursor/cols, rows, visible)
 	var out []string
-	for i := a.plScroll; i < len(a.playlists) && i < a.plScroll+visible; i++ {
-		y := 1 + i - a.plScroll
-		a.addClick(sidebarWidth, y, a.width-2, y+1, ckPlaylist, i)
-		pl := a.playlists[i]
-		name := fits(pl.Name, a.contentWidth()-20)
-		meta := dimStyle.Render(fmt.Sprintf("%d songs", pl.SongCount))
-		if a.plCursor == i && !a.focusSide {
-			out = append(out, selectedSty.Render(fits(" ▸ "+name, a.contentWidth()-18))+"  "+meta)
-		} else {
-			out = append(out, "   "+name+"  "+meta)
+	for r := a.plScroll; r < rows && r < a.plScroll+visible; r++ {
+		var cells []string
+		for c := 0; c < cols; c++ {
+			idx := r*cols + c
+			cells = append(cells, a.renderPlaylistCard(idx))
+			if idx < len(a.playlists) {
+				x0 := sidebarWidth + c*(a.tileW+3)
+				y0 := baseY + r*(tileH+3)
+				a.addClick(x0, y0, x0+a.tileW+2, y0+tileH+2, ckPlaylist, idx)
+			}
 		}
+		out = append(out, joinRow(cells, "   "))
+	}
+	res := ""
+	if a.plScroll+visible < rows {
+		res = "\n" + dimStyle.Render(fmt.Sprintf("  ↓ more (%d/%d)", a.plCursor+1, len(a.playlists)))
+	}
+	return strings.Join(out, "\n") + res
+}
+
+func (a *App) renderPlaylistCard(idx int) string {
+	if idx >= len(a.playlists) {
+		return strings.Repeat(" ", a.tileW)
+	}
+	pl := a.playlists[idx]
+	art := a.coverFor(pl.CoverArt, "pl"+pl.ID, a.tileW, a.tileW/2)
+	selected := idx == a.plCursor && !a.focusSide
+	title := fits(pl.Name, a.tileW)
+	sub := fits(fmt.Sprintf("%d songs", pl.SongCount), a.tileW)
+	if selected {
+		title = selectedSty.Render(title)
+	} else {
+		title = titleStyle.Render(title)
+	}
+	return art + "\n" + title + "\n" + dimStyle.Render(sub)
+}
+
+func (a *App) renderSongList(songs []subsonic.Song, cursor, scroll *int, maxRows, baseY int) string {
+	if len(songs) == 0 {
+		return a.loadingLine()
+	}
+	a.clampScroll(scroll, *cursor, len(songs), maxRows)
+	var out []string
+	for i := *scroll; i < len(songs) && i < *scroll+maxRows; i++ {
+		s := songs[i]
+		y := baseY + i - *scroll
+		a.addClick(sidebarWidth, y, a.width-2, y+1, ckSong, i)
+		playing := a.current != nil && a.current.ID == s.ID
+		num := fmt.Sprintf("%3d", s.Track)
+		if s.Track == 0 {
+			num = fmt.Sprintf("%3d", i+1)
+		}
+		title := fits(s.Title, a.contentWidth()-30)
+		var row string
+		if *cursor == i && !a.focusSide {
+			row = selectedSty.Render(fits(" ▸ "+num+". "+title, a.contentWidth()-28))
+		} else if playing {
+			row = " ♪ " + num + ". " + playingStyle.Render(title)
+		} else {
+			row = "   " + num + ". " + titleStyle.Render(title)
+		}
+		meta := dimStyle.Render("  " + fits(s.Artist, 22) + " — " + fits(s.Album, 22) + fmt.Sprintf("  %d:%02d", s.Duration/60, s.Duration%60))
+		out = append(out, row+meta)
 	}
 	return strings.Join(out, "\n")
 }
@@ -289,24 +360,20 @@ func (a *App) renderSearch(h int) string {
 		return b.String()
 	}
 
-	tileR := a.songTileRows()
-	songsRowsVis := 0
+	songRowsVis := 0
 	if hasSongs {
 		avail := h - absY
 		if hasAlbums {
-			avail -= 1 + (a.tileW/2 + 3) + 1
+			avail -= 2 + (a.tileW/2 + 3)
 		}
-		songsRowsVis = avail / (tileR + 1)
-		if songsRowsVis < 1 {
-			songsRowsVis = 1
-		}
-		if songsRowsVis > a.songGridRows() {
-			songsRowsVis = a.songGridRows()
+		songRowsVis = avail
+		if songRowsVis < 1 {
+			songRowsVis = 1
 		}
 		b.WriteString(dimStyle.Render("  SONGS") + "\n")
 		absY++
-		b.WriteString(a.renderSongTiles(songsRowsVis*(tileR+1)-1, absY))
-		absY += songsRowsVis * (tileR + 1)
+		b.WriteString(a.renderSongList(a.songs, &a.songCursor, &a.songScroll, songRowsVis, absY))
+		absY += songRowsVis
 	}
 	if hasAlbums {
 		b.WriteString("\n" + dimStyle.Render("  ALBUMS") + "\n")
@@ -536,6 +603,54 @@ func (a *App) clampScroll(scroll *int, cursor, total, visible int) {
 	}
 }
 
+func (a *App) renderSortModal() string {
+	opts := sortOptions(a.view)
+	boxW := 36
+	boxH := len(opts) + 5
+
+	ox := (a.width - boxW) / 2
+	if ox < 0 {
+		ox = 0
+	}
+	oy := (a.height - boxH) / 2
+	if oy < 0 {
+		oy = 0
+	}
+
+	var lines []string
+	lines = append(lines, accentStyle.Render(" SORT BY"))
+	lines = append(lines, "")
+	for i, o := range opts {
+		line := "   " + o
+		if i == a.currentSortIdx() {
+			line = accentStyle.Render(" ● ") + o
+		}
+		if i == a.sortCursor {
+			line = selectedSty.Render(fits(" ▸ "+o, boxW-4))
+		}
+		lines = append(lines, fits(line, boxW-4))
+		a.addClick(ox, oy+3+i, ox+boxW, oy+4+i, ckSortOption, i)
+	}
+	lines = append(lines, dimStyle.Render(" enter apply · esc close"))
+
+	for i, l := range lines {
+		pad := boxW - 4 - lipgloss.Width(l)
+		if pad < 0 {
+			pad = 0
+		}
+		lines[i] = l + strings.Repeat(" ", pad)
+	}
+
+	var b strings.Builder
+	b.WriteString(accentStyle.Render("┌"+strings.Repeat("─", boxW-2)+"┐") + "\n")
+	for _, l := range lines {
+		b.WriteString(accentStyle.Render("│") + " " + l + " " + accentStyle.Render("│") + "\n")
+	}
+	b.WriteString(accentStyle.Render("└" + strings.Repeat("─", boxW-2) + "┘"))
+	box := b.String()
+	return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, box)
+}
+
 func (a *App) renderBar() string {
 	w := a.contentWidth()
 	var b strings.Builder
@@ -621,6 +736,6 @@ func (a *App) renderHelp() string {
 	if a.status != "" {
 		return accentStyle.Render(fits(" "+a.status, a.width))
 	}
-	help := " tab views · enter play · space pause · n/p next/prev · ,/. seek · +/- vol · shift+↑/↓ ±1% · s shuffle · r repeat · o settings · / search · mouse supported · ? help · q quit"
+	help := " 1-6 tabs · enter play · space pause · n/p next/prev · ,/. seek · +/- vol · shift+↑/↓ ±1% · s shuffle · r repeat · ctrl+t sort · / search · mouse · ? help · q quit"
 	return dimStyle.Render(fits(help, a.width))
 }

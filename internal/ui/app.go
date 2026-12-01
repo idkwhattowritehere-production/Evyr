@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"net/http"
 	"os"
+	"sort"
 	"strings"
 	"time"
 
@@ -23,12 +24,106 @@ const (
 	viewHome viewKind = iota
 	viewArtists
 	viewPlaylists
+	viewTracks
 	viewSearch
 	viewSettings
 	viewAlbumDetail
 )
 
-var navItems = []string{"Home", "Artists", "Playlists", "Search", "Settings"}
+var navItems = []string{"Home", "Artists", "Playlists", "Tracks", "Search", "Settings"}
+
+var albumSorts = []string{"Recently added", "Title", "Artist", "Year", "Random"}
+var artistSorts = []string{"Name", "Album count"}
+var playlistSorts = []string{"Name", "Song count"}
+var trackSorts = []string{"Title", "Artist", "Album", "Random"}
+
+func sortOptions(v viewKind) []string {
+	switch v {
+	case viewHome:
+		return albumSorts
+	case viewArtists:
+		return artistSorts
+	case viewPlaylists:
+		return playlistSorts
+	case viewTracks:
+		return trackSorts
+	}
+	return nil
+}
+
+func (a *App) currentSortIdx() int {
+	switch a.view {
+	case viewHome:
+		return a.albumSort
+	case viewArtists:
+		return a.artistSort
+	case viewPlaylists:
+		return a.playlistSort
+	case viewTracks:
+		return a.trackSort
+	}
+	return 0
+}
+
+func (a *App) setSortIdx(i int) {
+	switch a.view {
+	case viewHome:
+		a.albumSort = i
+	case viewArtists:
+		a.artistSort = i
+	case viewPlaylists:
+		a.playlistSort = i
+	case viewTracks:
+		a.trackSort = i
+	}
+}
+
+func (a *App) applySort() {
+	switch a.view {
+	case viewHome:
+		list := append([]subsonic.Album{}, a.albumsOrigin...)
+		switch a.albumSort {
+		case 1:
+			sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Title) < strings.ToLower(list[j].Title) })
+		case 2:
+			sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Artist) < strings.ToLower(list[j].Artist) })
+		case 3:
+			sort.Slice(list, func(i, j int) bool { return list[i].Year < list[j].Year })
+		case 4:
+			rand.Shuffle(len(list), func(i, j int) { list[i], list[j] = list[j], list[i] })
+		}
+		a.albums = list
+		a.albumCursor, a.albumScroll = 0, 0
+	case viewArtists:
+		list := append([]subsonic.Artist{}, a.artistsOrigin...)
+		switch a.artistSort {
+		case 1:
+			sort.Slice(list, func(i, j int) bool { return list[i].AlbumCount > list[j].AlbumCount })
+		}
+		a.artists = list
+		a.artistCursor, a.artistScroll = 0, 0
+	case viewPlaylists:
+		list := append([]subsonic.Playlist{}, a.playlistsOrigin...)
+		switch a.playlistSort {
+		case 1:
+			sort.Slice(list, func(i, j int) bool { return list[i].SongCount > list[j].SongCount })
+		}
+		a.playlists = list
+		a.plCursor, a.plScroll = 0, 0
+	case viewTracks:
+		list := append([]subsonic.Song{}, a.allSongsOrigin...)
+		switch a.trackSort {
+		case 1:
+			sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Artist) < strings.ToLower(list[j].Artist) })
+		case 2:
+			sort.Slice(list, func(i, j int) bool { return strings.ToLower(list[i].Album) < strings.ToLower(list[j].Album) })
+		case 3:
+			rand.Shuffle(len(list), func(i, j int) { list[i], list[j] = list[j], list[i] })
+		}
+		a.allSongs = list
+		a.tracksCursor, a.tracksScroll = 0, 0
+	}
+}
 
 type repeatMode int
 
@@ -70,8 +165,22 @@ type App struct {
 	songs        []subsonic.Song
 	songCursor   int
 	songScroll   int
+	allSongs     []subsonic.Song
+	tracksCursor int
+	tracksScroll int
 	detailAlbum  *subsonic.Album
 	detailKind   string
+
+	albumsOrigin    []subsonic.Album
+	artistsOrigin   []subsonic.Artist
+	playlistsOrigin []subsonic.Playlist
+	allSongsOrigin  []subsonic.Song
+	albumSort       int
+	artistSort      int
+	playlistSort    int
+	trackSort       int
+	sortOpen        bool
+	sortCursor      int
 
 	search      textinput.Model
 	searchTyped bool
@@ -224,6 +333,12 @@ type searchMsg struct {
 	songs   []subsonic.Song
 	token   int
 }
+type tracksMsg struct{ songs []subsonic.Song }
+type playlistCoverMsg struct {
+	id    string
+	art   string
+	token int
+}
 type coverMsg struct {
 	key string
 	art string
@@ -264,7 +379,7 @@ func (a *App) onConnected() tea.Cmd {
 	a.bootingDone = true
 	a.view = viewHome
 	a.status = ""
-	return tea.Batch(a.loadHomeCmd(), a.loadArtistsCmd(), a.loadPlaylistsCmd())
+	return tea.Batch(a.loadHomeCmd(), a.loadArtistsCmd(), a.loadPlaylistsCmd(), a.loadTracksCmd())
 }
 
 func (a *App) loadHomeCmd() tea.Cmd {
@@ -327,6 +442,29 @@ func (a *App) loadPlaylistsCmd() tea.Cmd {
 			return errMsg{err}
 		}
 		return playlistsMsg{playlists: list}
+	}
+}
+
+func (a *App) loadTracksCmd() tea.Cmd {
+	client := a.client
+	return func() tea.Msg {
+		songs, err := client.GetAllSongs(500)
+		if err != nil {
+			return errMsg{err}
+		}
+		return tracksMsg{songs: songs}
+	}
+}
+
+func (a *App) loadPlaylistCoverCmd(id string) tea.Cmd {
+	token := a.token
+	client := a.client
+	return func() tea.Msg {
+		pl, _, err := client.GetPlaylist(id)
+		if err != nil || pl == nil {
+			return playlistCoverMsg{id: id, token: token}
+		}
+		return playlistCoverMsg{id: id, art: pl.CoverArt, token: token}
 	}
 }
 
@@ -562,6 +700,14 @@ func (a *App) playFromList() tea.Cmd {
 		a.queue = q
 		a.queuePos = 0
 		return a.playQueue(0)
+	case viewTracks:
+		if len(a.allSongs) == 0 || a.tracksCursor >= len(a.allSongs) {
+			return nil
+		}
+		q := append([]subsonic.Song{}, a.allSongs[a.tracksCursor:]...)
+		a.queue = q
+		a.queuePos = 0
+		return a.playQueue(0)
 	case viewSearch:
 		if len(a.songs) == 0 {
 			return nil
@@ -599,6 +745,11 @@ func (a *App) switchView(v viewKind) tea.Cmd {
 		if len(a.playlists) == 0 {
 			return a.loadPlaylistsCmd()
 		}
+	case viewTracks:
+		a.tracksCursor, a.tracksScroll = 0, 0
+		if len(a.allSongs) == 0 {
+			return a.loadTracksCmd()
+		}
 	case viewSearch:
 		a.search.Focus()
 		a.searchTyped = true
@@ -618,8 +769,10 @@ func (a *App) openSidebarItem() tea.Cmd {
 	case 2:
 		return a.switchView(viewPlaylists)
 	case 3:
-		return a.switchView(viewSearch)
+		return a.switchView(viewTracks)
 	case 4:
+		return a.switchView(viewSearch)
+	case 5:
 		return a.switchView(viewSettings)
 	}
 	return nil
@@ -744,6 +897,9 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return a, nil
 		}
 		a.albums = m.albums
+		if m.kind == "newest" {
+			a.albumsOrigin = append([]subsonic.Album{}, m.albums...)
+		}
 		a.albumsKind = m.kind
 		a.albumCursor, a.albumScroll = 0, 0
 		var keys []string
@@ -767,10 +923,44 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case artistsMsg:
 		a.artists = m.artists
+		a.artistsOrigin = append([]subsonic.Artist{}, m.artists...)
 		return a, nil
 
 	case playlistsMsg:
 		a.playlists = m.playlists
+		a.playlistsOrigin = append([]subsonic.Playlist{}, m.playlists...)
+		var cmds []tea.Cmd
+		for _, pl := range a.playlists {
+			if pl.CoverArt == "" {
+				cmds = append(cmds, a.loadPlaylistCoverCmd(pl.ID))
+			}
+		}
+		if len(cmds) == 0 {
+			return a, nil
+		}
+		return a, tea.Batch(cmds...)
+
+	case playlistCoverMsg:
+		if m.token != a.token {
+			return a, nil
+		}
+		if m.art == "" {
+			return a, nil
+		}
+		for i := range a.playlists {
+			if a.playlists[i].ID == m.id {
+				a.playlists[i].CoverArt = m.art
+			}
+			if i < len(a.playlistsOrigin) && a.playlistsOrigin[i].ID == m.id {
+				a.playlistsOrigin[i].CoverArt = m.art
+			}
+		}
+		return a, a.ensureCovers([]string{m.art}, 300, tileWidth)
+
+	case tracksMsg:
+		a.allSongs = m.songs
+		a.allSongsOrigin = append([]subsonic.Song{}, m.songs...)
+		a.tracksCursor, a.tracksScroll = 0, 0
 		return a, nil
 
 	case playlistDetailMsg:
@@ -838,6 +1028,30 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return a, cmd
 	}
 
+	if a.sortOpen {
+		switch key {
+		case "ctrl+c":
+			a.quitting = true
+			return a, tea.Quit
+		case "up", "k":
+			if a.sortCursor > 0 {
+				a.sortCursor--
+			}
+		case "down", "j":
+			if a.sortCursor < len(sortOptions(a.view))-1 {
+				a.sortCursor++
+			}
+		case "enter":
+			a.setSortIdx(a.sortCursor)
+			a.applySort()
+			a.sortOpen = false
+			a.setStatus("Sorted by %s", sortOptions(a.view)[a.sortCursor])
+		case "esc", "ctrl+t":
+			a.sortOpen = false
+		}
+		return a, nil
+	}
+
 	if a.searchTyped && a.view == viewSearch && a.search.Focused() {
 		switch key {
 		case "esc":
@@ -865,8 +1079,14 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "ctrl+c", "q":
 		a.quitting = true
 		return a, tea.Quit
+	case "ctrl+t":
+		if len(sortOptions(a.view)) > 0 {
+			a.sortCursor = a.currentSortIdx()
+			a.sortOpen = true
+		}
+		return a, nil
 	case "?":
-		a.status = "tab sidebar · 1-4 views · enter play/open · space pause · n/p next/prev · ,/. seek · +/- volume · shift+↑/↓ ±1% · s shuffle · r repeat · / search · esc back"
+		a.status = "tabs 1-6 · enter play/open · space pause · n/p next/prev · ,/. seek · +/- vol · shift+↑/↓ ±1% · s shuffle · r repeat · ctrl+t sort · / search · ? help"
 		a.statusAt = time.Now()
 		return a, nil
 	case "tab", "shift+tab":
@@ -879,8 +1099,10 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "3":
 		return a, a.switchView(viewPlaylists)
 	case "4":
+		return a, a.switchView(viewTracks)
+	case "5":
 		return a, a.switchView(viewSearch)
-	case "5", "o":
+	case "6", "o":
 		return a, a.switchView(viewSettings)
 	case "/":
 		return a, a.switchView(viewSearch)
@@ -955,6 +1177,8 @@ func (a *App) contentKey(key string) tea.Cmd {
 		return a.handleArtistKey(key)
 	case viewPlaylists:
 		return a.handlePlaylistKey(key)
+	case viewTracks:
+		return a.handleTracksKey(key)
 	case viewSettings:
 		return a.handleSettingsKey(key)
 	case viewAlbumDetail:
@@ -1010,6 +1234,13 @@ func (a *App) dispatchClick(c click) (tea.Model, tea.Cmd) {
 		if a.view == viewSearch {
 			a.searchPane = 0
 		}
+		if a.view == viewTracks {
+			if a.tracksCursor == c.idx {
+				return a, a.playFromList()
+			}
+			a.tracksCursor = c.idx
+			return a, nil
+		}
 		if a.songCursor == c.idx {
 			return a, a.playFromList()
 		}
@@ -1024,6 +1255,12 @@ func (a *App) dispatchClick(c click) (tea.Model, tea.Cmd) {
 	case ckTheme:
 		a.themeCursor = c.idx
 		return a, a.applyThemeIdx(c.idx)
+	case ckSortOption:
+		a.setSortIdx(c.idx)
+		a.applySort()
+		a.sortOpen = false
+		a.setStatus("Sorted by %s", sortOptions(a.view)[c.idx])
+		return a, nil
 	}
 	return a, nil
 }
@@ -1143,17 +1380,47 @@ func (a *App) handleSettingsKey(key string) tea.Cmd {
 }
 
 func (a *App) handlePlaylistKey(key string) tea.Cmd {
+	cols := a.gridCols()
+	if cols < 1 {
+		cols = 1
+	}
 	switch key {
 	case "up", "k":
+		if a.plCursor >= cols {
+			a.plCursor -= cols
+		}
+	case "down", "j":
+		if a.plCursor+cols < len(a.playlists) {
+			a.plCursor += cols
+		}
+	case "left", "h":
 		if a.plCursor > 0 {
 			a.plCursor--
 		}
-	case "down", "j":
+	case "right", "l":
 		if a.plCursor < len(a.playlists)-1 {
 			a.plCursor++
 		}
-	case "enter", "l", "right":
+	case "enter":
 		return a.openPlaylist()
+	case "esc":
+		return a.goBack()
+	}
+	return nil
+}
+
+func (a *App) handleTracksKey(key string) tea.Cmd {
+	switch key {
+	case "up", "k":
+		if a.tracksCursor > 0 {
+			a.tracksCursor--
+		}
+	case "down", "j":
+		if a.tracksCursor < len(a.allSongs)-1 {
+			a.tracksCursor++
+		}
+	case "enter":
+		return a.playFromList()
 	case "esc":
 		return a.goBack()
 	}

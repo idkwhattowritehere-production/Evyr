@@ -114,6 +114,7 @@ type SubsonicResponse struct {
 		ID        string `json:"id"`
 		Name      string `json:"name"`
 		SongCount int    `json:"songCount"`
+		CoverArt  string `json:"coverArt"`
 		Entry     []Song `json:"entry"`
 	} `json:"playlist"`
 }
@@ -322,8 +323,31 @@ func (c *Client) GetPlaylist(id string) (*Playlist, []Song, error) {
 	if r.Playlist == nil {
 		return nil, nil, fmt.Errorf("playlist not found")
 	}
-	pl := &Playlist{ID: r.Playlist.ID, Name: r.Playlist.Name, SongCount: r.Playlist.SongCount}
+	pl := &Playlist{ID: r.Playlist.ID, Name: r.Playlist.Name, SongCount: r.Playlist.SongCount, CoverArt: r.Playlist.CoverArt}
+	if pl.CoverArt == "" && len(r.Playlist.Entry) > 0 {
+		pl.CoverArt = r.Playlist.Entry[0].CoverArt
+	}
 	return pl, r.Playlist.Entry, nil
+}
+
+func (c *Client) GetAllSongs(limit int) ([]Song, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	var r SubsonicResponse
+	err := c.getJSON("search3", url.Values{
+		"query":       {""},
+		"artistCount": {"0"},
+		"albumCount":  {"0"},
+		"songCount":   {strconv.Itoa(limit)},
+	}, &r)
+	if err != nil {
+		return nil, err
+	}
+	if r.SearchResult3 == nil {
+		return nil, nil
+	}
+	return r.SearchResult3.Song, nil
 }
 
 func (c *Client) Scrobble(id string) error {

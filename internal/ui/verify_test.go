@@ -85,27 +85,132 @@ func TestSidebarHighlightsCurrentView(t *testing.T) {
 	}
 }
 
-func TestSearchSongTilesMultiplePerRow(t *testing.T) {
+func TestSearchSongsRenderedList(t *testing.T) {
 	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
 	a.width, a.height = 120, 34
 	a.view = viewSearch
 	a.albums = nil
 	for i := 0; i < 7; i++ {
-		a.songs = append(a.songs, subsonic.Song{ID: string(rune('a' + i)), Title: "Song", Artist: "Art", Duration: 100})
+		a.songs = append(a.songs, subsonic.Song{ID: string(rune('a' + i)), Title: fmt.Sprintf("Song %d", i), Artist: "Art", Duration: 100})
 	}
 	out := a.renderSearch(30)
 	lines := strings.Split(stripA(out), "\n")
-	tilesInRow := 0
+	rowsWithSong := 0
 	for _, l := range lines {
-		if strings.Contains(l, "Art  1:40") {
-			n := strings.Count(l, "1:40")
-			if n > tilesInRow {
-				tilesInRow = n
+		if strings.Contains(l, "Art") && strings.Contains(l, "1:40") {
+			if strings.Count(l, "1:40") != 1 {
+				t.Fatalf("expected one song per row, got: %q", l)
 			}
+			rowsWithSong++
 		}
 	}
-	if tilesInRow < 2 {
-		t.Fatalf("expected >=2 song tiles side-by-side, got %d:\n%s", tilesInRow, out)
+	if rowsWithSong != 7 {
+		t.Fatalf("expected 7 list rows, got %d:\n%s", rowsWithSong, out)
+	}
+}
+
+func TestPlaylistGridWithCovers(t *testing.T) {
+	data := testPNG(300, 300, color.RGBA{R: 30, G: 30, B: 220, A: 255})
+	art, _ := renderCover(data, 24)
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 120, 40
+	a.covers["cv1"] = art
+	a.playlists = []subsonic.Playlist{
+		{ID: "p1", Name: "Chill", SongCount: 12, CoverArt: "cv1"},
+		{ID: "p2", Name: "Workout", SongCount: 40},
+	}
+	out := a.renderPlaylistGrid(30, 1)
+	lines := strings.Split(stripA(out), "\n")
+	if !strings.Contains(out, "Chill") || !strings.Contains(out, "Workout") {
+		t.Fatalf("playlists missing:\n%s", stripA(out))
+	}
+	coverRows := 0
+	for _, l := range lines {
+		if strings.Contains(l, "\u2580") {
+			coverRows++
+		}
+	}
+	if coverRows < 10 {
+		t.Fatalf("expected cover rows in playlist grid, got %d", coverRows)
+	}
+}
+
+func TestTracksTabListAndSort(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 120, 40
+	a.view = viewTracks
+	a.allSongs = []subsonic.Song{
+		{ID: "1", Title: "Zebra", Artist: "B", Album: "Al", Duration: 60},
+		{ID: "2", Title: "Apple", Artist: "C", Album: "Ak", Duration: 60},
+		{ID: "3", Title: "Mango", Artist: "A", Album: "Aj", Duration: 60},
+	}
+	a.allSongsOrigin = append([]subsonic.Song{}, a.allSongs...)
+	out := a.renderSongList(a.allSongs, &a.tracksCursor, &a.tracksScroll, 20, 1)
+	if !strings.Contains(stripA(out), "Zebra") {
+		t.Fatal("tracks list missing")
+	}
+
+	a.trackSort = 1
+	a.applySort()
+	if a.allSongs[0].Artist != "A" || a.allSongs[2].Artist != "C" {
+		t.Fatalf("sort by artist wrong: %+v", a.allSongs)
+	}
+
+	a.view = viewTracks
+	m, _ := a.Update(tea.WindowSizeMsg{Width: 120, Height: 40})
+	app := m.(*App)
+	app.sortOpen = true
+	a2, _ := app.handleKey(tea.KeyMsg{Type: tea.KeyDown})
+	app = a2.(*App)
+	app.handleKey(tea.KeyMsg{Type: tea.KeyEnter})
+	if app.trackSort != 1 {
+		t.Fatalf("sort apply failed: %d", app.trackSort)
+	}
+	if app.allSongs[0].Artist != "A" {
+		t.Fatalf("tracks not sorted after modal apply")
+	}
+}
+
+func TestSortModalOpenAndClick(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 100, 30
+	a.showLogin = false
+	a.view = viewHome
+	a.albums = []subsonic.Album{{ID: "1", Title: "B", Artist: "x", Year: 2000}, {ID: "2", Title: "A", Artist: "y", Year: 1999}}
+	a.albumsOrigin = append([]subsonic.Album{}, a.albums...)
+
+	a.handleKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}, Alt: false})
+	if a.sortOpen {
+		t.Fatal("plain t must not open sort modal")
+	}
+	a.handleKey(tea.KeyMsg{Type: tea.KeyCtrlT})
+	if !a.sortOpen {
+		t.Fatal("ctrl+t must open sort modal")
+	}
+	out := a.View()
+	for _, name := range albumSorts {
+		if !strings.Contains(stripA(out), name) {
+			t.Fatalf("sort option %q missing in modal", name)
+		}
+	}
+	var optionRow *click
+	for i := range a.clicks {
+		if a.clicks[i].kind == ckSortOption && a.clicks[i].idx == 1 {
+			optionRow = &a.clicks[i]
+		}
+	}
+	if optionRow == nil {
+		t.Fatal("sort option click zone missing")
+	}
+	a.handleMouse(tea.MouseMsg{X: optionRow.x0, Y: optionRow.y0, Type: tea.MouseLeft, Action: tea.MouseActionPress})
+	if a.sortOpen {
+		t.Fatal("modal must close after click")
+	}
+	if a.albumSort != 1 {
+		t.Fatalf("sort not applied: %d", a.albumSort)
+	}
+	if a.albums[0].Title != "A" {
+		t.Fatalf("albums not sorted by title: %+v", a.albums)
 	}
 }
 
