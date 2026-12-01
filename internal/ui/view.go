@@ -48,6 +48,10 @@ func (a *App) View() string {
 		return a.renderSortModal()
 	}
 
+	if a.view == viewNowPlaying {
+		return a.renderNowPlaying()
+	}
+
 	var view string
 	if a.showLogin {
 		if a.connecting && a.login.err == "" && !a.login.submit {
@@ -167,8 +171,6 @@ func (a *App) renderContent(h int) string {
 		body = a.renderSettings()
 	case viewCustom:
 		return a.renderCustom()
-	case viewNowPlaying:
-		return a.renderNowPlaying(h)
 	}
 	out := header + "\n" + body
 	return lipgloss.NewStyle().Width(a.contentWidth()).MaxHeight(h).Render(out)
@@ -654,10 +656,10 @@ func (a *App) renderCustom() string {
 	return lipgloss.NewStyle().Width(a.contentWidth()).Render(b.String())
 }
 
-func (a *App) renderNowPlaying(h int) string {
-	w := a.contentWidth()
+func (a *App) renderNowPlaying() string {
 	if a.current == nil {
-		return lipgloss.NewStyle().MaxHeight(h).Render(dimStyle.Render("  Nothing playing \u2014 press L from a track"))
+		return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center,
+			dimStyle.Render("Nothing playing \u2014 open an album and press enter"))
 	}
 	state := "▶ playing"
 	if a.paused {
@@ -666,20 +668,27 @@ func (a *App) renderNowPlaying(h int) string {
 	cover := a.coverFor(a.current.CoverArt, "np"+a.current.ID, tileWidth, tileWidth/2)
 	coverLines := strings.Split(cover, "\n")
 	leftW := tileWidth + 4
-	var left []string
-	left = append(left, coverLines...)
+
+	lyrW := a.width - leftW - 10
+	if lyrW < 20 {
+		lyrW = 20
+	}
+	if lyrW > 60 {
+		lyrW = 60
+	}
+	rows := a.height - 9
+	if rows < 16 {
+		rows = 16
+	}
+
+	left := append([]string{}, coverLines...)
 	left = append(left,
 		"",
 		titleStyle.Render(fits(a.current.Title, leftW-2)),
 		dimStyle.Render(fits(a.current.Artist, leftW-2)),
 		dimStyle.Render(state),
 	)
-
-	lyrW := w - leftW - 2
-	if lyrW < 20 {
-		lyrW = 20
-	}
-	right := a.lyricsWindow(h-1, lyrW)
+	right := a.lyricsWindow(rows, lyrW)
 
 	n := len(left)
 	if len(right) > n {
@@ -691,11 +700,33 @@ func (a *App) renderNowPlaying(h int) string {
 	for len(right) < n {
 		right = append(right, "")
 	}
-	var b strings.Builder
-	for i := 0; i < n && i < h; i++ {
-		b.WriteString(fits(left[i], leftW+2) + " " + right[i] + "\n")
+
+	innerW := leftW + 3 + lyrW
+	var lines []string
+	lines = append(lines, accentStyle.Render("♪ NOW PLAYING"))
+	lines = append(lines, "")
+	for i := 0; i < n; i++ {
+		line := fits(left[i], leftW+2) + " " + right[i]
+		pad := innerW - lipgloss.Width(line)
+		if pad < 0 {
+			pad = 0
+		}
+		lines = append(lines, line+strings.Repeat(" ", pad))
 	}
-	return lipgloss.NewStyle().MaxHeight(h).Render(b.String())
+	lines = append(lines, "", dimStyle.Render(" esc back · L reload lyrics"))
+
+	boxW := innerW + 4
+	var b strings.Builder
+	b.WriteString(accentStyle.Render("┌"+strings.Repeat("─", boxW-2)+"┐") + "\n")
+	for _, l := range lines {
+		pad := innerW - lipgloss.Width(l)
+		if pad < 0 {
+			pad = 0
+		}
+		b.WriteString(accentStyle.Render("│") + " " + l + strings.Repeat(" ", pad) + " " + accentStyle.Render("│") + "\n")
+	}
+	b.WriteString(accentStyle.Render("└" + strings.Repeat("─", boxW-2) + "┘"))
+	return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, b.String())
 }
 
 func (a *App) activeLyricIdx() int {

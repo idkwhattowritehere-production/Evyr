@@ -121,7 +121,8 @@ func TestNowPlayingKaraokeActiveLine(t *testing.T) {
 	}
 	a.position = 17 * time.Second
 	a.lyricsTrackID = "s1"
-	out := stripA(a.renderNowPlaying(6))
+	win := strings.Join(a.lyricsWindow(6, 40), "\n")
+	out := stripA(win)
 	if !strings.Contains(out, "five") {
 		t.Fatal("active line missing")
 	}
@@ -136,7 +137,7 @@ func TestNowPlayingKaraokeActiveLine(t *testing.T) {
 func TestNowPlayingNothingPlaying(t *testing.T) {
 	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
 	a.width, a.height = 100, 30
-	out := stripA(a.renderNowPlaying(20))
+	out := stripA(a.renderNowPlaying())
 	if !strings.Contains(out, "Nothing playing") {
 		t.Fatalf("empty state missing: %q", out)
 	}
