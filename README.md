@@ -15,7 +15,7 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 - **Sorting** — `ctrl+t` opens a centered modal to pick a sort order for the current tab
 - **Themes** — built-in presets: spotify, gruvbox, dracula, github, everforest, material, matrix, nord, tokyonight, plus a **custom theme** editor (pick background and accent from swatches, readable colors are derived automatically)
 - **Now Playing screen** — press `L` for a full-screen view: cover, title and artist on the left, **synced lyrics from LRCLIB** on the right with a karaoke-style highlighted line that stays centered as the song plays (plain, unsynced lyrics supported too)
-- **System media integration** — on Linux the app registers as an MPRIS2 player (control playback from your desktop media menu), on Windows the media keys (play/pause, next, prev, stop) work globally
+- **System media integration** — on Linux the app registers as an MPRIS2 player (control playback from your desktop media menu); on Windows it registers as a **system media source (SMTC)**: it appears in the volume flyout / media overlay with playback buttons, track info and a seek bar, and hardware media keys work globally (plain hotkeys as fallback if SMTC is unavailable)
 - **Mouse support** — click sidebar, album/song cards, theme list, player buttons; scroll with the wheel
 - **Scrobbling** — plays are submitted to the server
 
