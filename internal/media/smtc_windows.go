@@ -3,6 +3,8 @@
 package media
 
 import (
+	"io"
+	nethttp "net/http"
 	"runtime"
 	"sync/atomic"
 	"syscall"
@@ -33,10 +35,17 @@ var (
 	procDeleteString    = combase.NewProc("WindowsDeleteString")
 	procGetConsoleWnd   = syscall.NewLazyDLL("kernel32.dll").NewProc("GetConsoleWindow")
 
+	shell32            = syscall.NewLazyDLL("shell32.dll")
+	procSetAUMID       = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
+	procSHCreateMemStr = syscall.NewLazyDLL("shlwapi.dll").NewProc("SHCreateMemStream")
+	procCreateRAStream = syscall.NewLazyDLL("shcore.dll").NewProc("CreateRandomAccessStreamOverStream")
+
 	user32SMTC        = syscall.NewLazyDLL("user32.dll")
 	procRegisterClass = user32SMTC.NewProc("RegisterClassW")
 	procCreateWindow  = user32SMTC.NewProc("CreateWindowExW")
 	procDefWndProc    = user32SMTC.NewProc("DefWindowProcW")
+
+	artHTTP = &nethttp.Client{Timeout: 10 * time.Second}
 )
 
 // WinRT interface IIDs (Windows.Media).
@@ -49,23 +58,30 @@ var (
 	iidTimeline    = windows.GUID{Data1: 0x5125316a, Data2: 0xc3a2, Data3: 0x475b, Data4: [8]byte{0x85, 0x07, 0x93, 0x53, 0x4d, 0xc8, 0x8f, 0x15}}
 	iidActivate    = windows.GUID{Data1: 0x00000035, Data2: 0x0000, Data3: 0x0000, Data4: [8]byte{0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
 	iidIUnknown    = windows.GUID{Data1: 0x00000000, Data2: 0x0000, Data3: 0x0000, Data4: [8]byte{0xc0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x46}}
-	iidInspect     = windows.GUID{Data1: 0xaf86e2e0, Data2: 0xb12d, Data3: 0x4c6a, Data4: [8]byte{0x9c, 0x5a, 0x57, 0x56, 0xc7, 0x66, 0x98, 0xa0}}
+	// WinRT delegates are IUnknown-derived; Windows QIs handlers for these.
+	iidAgile  = windows.GUID{Data1: 0x94ea2b94, Data2: 0xe9cc, Data3: 0x49e0, Data4: [8]byte{0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}}
+	iidTypeEv = windows.GUID{Data1: 0x0557e996, Data2: 0x7b23, Data3: 0x5bae, Data4: [8]byte{0xaa, 0x81, 0xea, 0x0d, 0x67, 0x11, 0x43, 0xa4}}
+	// Thumbnail support.
+	iidRASRef = windows.GUID{Data1: 0x857309dc, Data2: 0x3fbf, Data3: 0x4e7d, Data4: [8]byte{0x98, 0x6f, 0xef, 0x3b, 0x1a, 0x07, 0xa9, 0x64}}
+	iidRAS    = windows.GUID{Data1: 0x905a0fe1, Data2: 0xbc53, Data3: 0x11df, Data4: [8]byte{0x8c, 0x49, 0x00, 0x1e, 0x4f, 0xc6, 0x86, 0xda}}
 )
 
-// MediaPlaybackStatus
+// MediaPlaybackStatus (per Windows.Media metadata: Closed 0, Changing 1,
+// Stopped 2, Playing 3, Paused 4).
 const (
-	pbStopped = 3
-	pbPlaying = 4
-	pbPaused  = 5
+	pbStopped = 2
+	pbPlaying = 3
+	pbPaused  = 4
 )
 
-// SystemMediaTransportControlsButton
+// SystemMediaTransportControlsButton (Play 0, Pause 1, Stop 2, Record 3,
+// FastForward 4, Rewind 5, Next 6, Previous 7).
 const (
 	btnPlay  = 0
 	btnPause = 1
 	btnStop  = 2
-	btnNext  = 3
-	btnPrev  = 4
+	btnNext  = 6
+	btnPrev  = 7
 )
 
 type smtcClient struct {
@@ -75,8 +91,11 @@ type smtcClient struct {
 	music     uintptr // IMusicDisplayProperties
 	music2    uintptr // IMusicDisplayProperties2 (album title)
 	props     uintptr // ISystemMediaTransportControlsTimelineProperties
+	thumb     uintptr // IRandomAccessStreamReference (kept alive)
 	dummyWnd  uintptr
 	lastKey   string
+	lastArt   string
+	artFail   int
 	lastPos   time.Duration
 	lastStat  int
 	initState bool
@@ -102,6 +121,12 @@ func smtcStart(getState func() State, cb func(action string)) bool {
 	}
 	smtcGetSt = getState
 	smtcCb = cb
+
+	// Give the SMTC flyout a proper app identity (otherwise Windows may
+	// show "Unknown app"). Must be called before any COM work.
+	if aumid, err := syscall.UTF16PtrFromString("navidrome.tui"); err == nil {
+		procSetAUMID.Call(uintptr(unsafe.Pointer(aumid)))
+	}
 
 	ok := make(chan bool, 1)
 	go func() {
@@ -183,6 +208,9 @@ func smtcInit(hwnd uintptr) bool {
 	var token int64
 	if !okHR(vcall(c, 32, uintptr(unsafe.Pointer(&eventHandler{vt: &delegateVtbl[0]})),
 		uintptr(unsafe.Pointer(&token)))) {
+		// Avoid leaving a half-registered ("Unknown app", stuck) SMTC
+		// entry behind; fall back to global hotkeys instead.
+		vcall(c, 11, 0) // SetIsEnabled(false)
 		return false
 	}
 
@@ -200,10 +228,15 @@ func smtcTick() {
 	key := st.Title + "\x00" + st.Artist + "\x00" + st.Album
 	if key != smtc.lastKey {
 		smtc.lastKey = key
+		smtc.lastArt = st.ArtURL
+		smtc.artFail = 0
 		if st.Title != "" {
 			smtcSetMetadata(st)
 		}
 		smtc.lastPos = 0 // position belongs to the new track
+	} else if smtc.artFail > 0 && smtc.artFail%20 == 0 && st.ArtURL != "" {
+		// Cover fetch failed earlier: retry every ~10s.
+		smtcSetMetadata(st)
 	}
 
 	status := pbStopped
@@ -224,6 +257,9 @@ func smtcTick() {
 }
 
 func smtcSetMetadata(st State) {
+	if st.ArtURL != "" {
+		smtcSetThumbnail(st.ArtURL)
+	}
 	setStr := func(slot int, s string) {
 		h := newHStr(s)
 		if h == 0 {
@@ -243,6 +279,69 @@ func smtcSetMetadata(st State) {
 		}
 	}
 	vcall(smtc.upd, 17) // Update
+}
+
+// smtcSetThumbnail downloads the cover art and attaches it to the SMTC
+// metadata (the image shown in the volume flyout / media overlay). The
+// RandomAccessStreamReference is kept alive in smtc.thumb until replaced.
+func smtcSetThumbnail(url string) {
+	if smtc.upd == 0 {
+		return
+	}
+	resp, err := artHTTP.Get(url)
+	if err != nil {
+		smtc.artFail++
+		return
+	}
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
+	resp.Body.Close()
+	if err != nil || len(data) == 0 || resp.StatusCode != nethttp.StatusOK {
+		smtc.artFail++
+		return
+	}
+	// IStream over the in-memory bytes (shlwapi).
+	mem, _, _ := procSHCreateMemStr.Call(uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)))
+	if mem == 0 {
+		smtc.artFail++
+		return
+	}
+	defer vcall(mem, 2) // Release IStream
+	// Wrap it as an IRandomAccessStream (shcore).
+	var ras uintptr
+	hr, _, _ := procCreateRAStream.Call(mem, 0, // BSOS_DEFAULT
+		uintptr(unsafe.Pointer(&iidRAS)), uintptr(unsafe.Pointer(&ras)))
+	if !okHR(hr) || ras == 0 {
+		smtc.artFail++
+		return
+	}
+	defer vcall(ras, 2) // Release
+
+	cls := newHStr("Windows.Storage.Streams.RandomAccessStreamReference")
+	if cls == 0 {
+		smtc.artFail++
+		return
+	}
+	defer delHStr(cls)
+	var statics uintptr
+	hr2, _, _ := procRoGetActFactory.Call(cls,
+		uintptr(unsafe.Pointer(&iidRASRef)), uintptr(unsafe.Pointer(&statics)))
+	if !okHR(hr2) || statics == 0 {
+		smtc.artFail++
+		return
+	}
+	defer vcall(statics, 2) // Release factory
+
+	var ref uintptr
+	if !okHR(vcall(statics, 8, ras, uintptr(unsafe.Pointer(&ref)))) || ref == 0 { // CreateFromStream
+		smtc.artFail++
+		return
+	}
+	vcall(smtc.upd, 11, ref) // put_Thumbnail
+	if smtc.thumb != 0 {
+		vcall(smtc.thumb, 2) // Release previous reference
+	}
+	smtc.thumb = ref
+	smtc.artFail = 0
 }
 
 func smtcCreateTimeline() uintptr {
@@ -330,14 +429,14 @@ func delHStr(h uintptr) {
 }
 
 // --- ButtonPressed event delegate (a hand-rolled COM object) ---
+//
+// WinRT event delegates derive from IUnknown only: the vtable is
+// QueryInterface, AddRef, Release, Invoke (Invoke at slot 3).
 
-var delegateVtbl = [7]uintptr{
+var delegateVtbl = [4]uintptr{
 	syscall.NewCallback(delegateQueryInterface),
 	syscall.NewCallback(delegateAddRef),
 	syscall.NewCallback(delegateRelease),
-	syscall.NewCallback(delegateGetIids),
-	syscall.NewCallback(delegateGetRuntimeClassName),
-	syscall.NewCallback(delegateGetTrustLevel),
 	syscall.NewCallback(smtcInvoke),
 }
 
@@ -350,7 +449,7 @@ func delegateQueryInterface(this, riid, out uintptr) uintptr {
 	}
 	if riid != 0 {
 		iid := (*windows.GUID)(unsafe.Pointer(riid))
-		if *iid == iidIUnknown || *iid == iidInspect {
+		if *iid == iidIUnknown || *iid == iidAgile || *iid == iidTypeEv {
 			*(*uintptr)(unsafe.Pointer(out)) = this
 			atomic.AddInt32(&delegateRc, 1)
 			return 0
@@ -362,23 +461,6 @@ func delegateQueryInterface(this, riid, out uintptr) uintptr {
 
 func delegateAddRef(this uintptr) uintptr  { return uintptr(atomic.AddInt32(&delegateRc, 1)) }
 func delegateRelease(this uintptr) uintptr { return uintptr(atomic.AddInt32(&delegateRc, -1)) }
-
-func delegateGetIids(this, count, iids uintptr) uintptr {
-	if count != 0 {
-		*(*uint32)(unsafe.Pointer(count)) = 0
-	}
-	if iids != 0 {
-		*(*uintptr)(unsafe.Pointer(iids)) = 0
-	}
-	return 0
-}
-
-func delegateGetRuntimeClassName(this, out uintptr) uintptr {
-	if out != 0 {
-		*(*uintptr)(unsafe.Pointer(out)) = newHStr("navidrome-tui.SMTCHandler")
-	}
-	return 0
-}
 
 func delegateGetTrustLevel(this, out uintptr) uintptr {
 	if out != 0 {
