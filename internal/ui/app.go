@@ -621,7 +621,7 @@ func (a *App) playQueue(index int) tea.Cmd {
 	client := a.client
 	id := song.ID
 	go func() {
-		_ = client.Scrobble(id)
+		_ = client.ScrobbleNowPlaying(id)
 	}()
 	return tea.Batch(a.loadLyricsCmd(), a.loadNPCoverCmd())
 }
@@ -1126,6 +1126,12 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case trackEndedMsg:
+		if a.current != nil && a.client != nil {
+			client, id := a.client, a.current.ID
+			go func() {
+				_ = client.ScrobblePlayed(id)
+			}()
+		}
 		return a, a.next(true)
 
 	case MediaMsg:

@@ -15,7 +15,9 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 - **Sorting** — `ctrl+t` opens a centered modal to pick a sort order for the current tab
 - **Themes** — built-in presets: spotify, gruvbox, dracula, github, everforest, material, matrix, nord, tokyonight, plus a **custom theme** editor (pick background and accent from swatches, readable colors are derived automatically)
 - **Now Playing screen** — press `L` for a full-screen view: cover, title and artist on the left, **synced lyrics from LRCLIB** on the right with a karaoke-style highlighted line that stays centered as the song plays (plain, unsynced lyrics supported too)
-- **System media integration** — on Linux the app registers as an MPRIS2 player (control playback from your desktop media menu); on Windows it registers as a **system media source (SMTC)**: it appears in the volume flyout / media overlay with playback buttons, track title/artist/album, a cover-art thumbnail and a seek bar, and hardware media keys work globally (plain hotkeys as fallback if SMTC is unavailable)
+- **System media integration** — on Linux the app registers as an MPRIS2 player (control playback from your desktop media menu); on Windows it registers as a **system media source (SMTC)**: it appears in the volume flyout / media overlay as "Navidrome TUI" with playback buttons, track title/artist/album, a cover-art thumbnail and a seek bar, and hardware media keys work globally (plain hotkeys as fallback if SMTC is unavailable)
+- **Discord Rich Presence** — shows "Listening to Navidrome TUI" with the current track and artist, a live progress timestamp, the client version on the icon tooltip and a "Get Navidrome TUI" button (works when Discord is running)
+- **Scrobbling** — reports "now playing" to Navidrome when a track starts and records the play when it finishes (play counts, last.fm scrobbling via Navidrome work as usual)
 - **Mouse support** — click sidebar, album/song cards, theme list, player buttons; scroll with the wheel
 - **Scrobbling** — plays are submitted to the server
 
@@ -78,7 +80,9 @@ internal/config/         config load/save
 internal/subsonic/       Subsonic API client (auth token+salt, streaming, covers)
 internal/player/         audio engine: miniaudio output + streaming mp3 decode
 internal/lrclib/         LRCLIB client: synced/plain lyrics fetching and LRC parsing
-internal/media/          OS media integration: MPRIS2 (Linux), media hotkeys (Windows)
+internal/media/          OS media integration: MPRIS2 (Linux), SMTC media source (Windows)
+internal/discord/        Discord Rich Presence (IPC protocol, no dependencies)
+internal/version/        client version constant
 internal/ui/             Bubble Tea app: views, cover renderer, login form
 ```
 

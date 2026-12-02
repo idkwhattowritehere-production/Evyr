@@ -7,6 +7,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/config"
+	"github.com/idkwhattowritehere-production/navidrome-tui/internal/discord"
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/media"
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/player"
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
@@ -28,6 +29,18 @@ func main() {
 	app.SetProgram(p)
 	media.Start(app.MediaState, func(action string) {
 		p.Send(ui.MediaMsg(action))
+	})
+	discord.Start(func() discord.Info {
+		s := app.MediaState()
+		return discord.Info{
+			Playing:  s.Playing,
+			Paused:   s.Paused,
+			Title:    s.Title,
+			Artist:   s.Artist,
+			Album:    s.Album,
+			Duration: s.Duration,
+			Position: s.Position,
+		}
 	})
 
 	if _, err := p.Run(); err != nil {

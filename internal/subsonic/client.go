@@ -350,7 +350,16 @@ func (c *Client) GetAllSongs(limit int) ([]Song, error) {
 	return r.SearchResult3.Song, nil
 }
 
-func (c *Client) Scrobble(id string) error {
+// ScrobbleNowPlaying tells the server the song is currently playing
+// (Subsonic scrobble with submission=false).
+func (c *Client) ScrobbleNowPlaying(id string) error {
+	var r SubsonicResponse
+	return c.getJSON("scrobble", url.Values{"id": {id}, "submission": {"false"}}, &r)
+}
+
+// ScrobblePlayed reports the song as played; call it when the track has
+// finished playing (Subsonic scrobble with submission=true).
+func (c *Client) ScrobblePlayed(id string) error {
 	var r SubsonicResponse
 	return c.getJSON("scrobble", url.Values{"id": {id}, "submission": {"true"}}, &r)
 }

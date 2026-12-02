@@ -13,6 +13,7 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 // Pure-Go Windows System Media Transport Controls (SMTC) integration.
@@ -126,6 +127,13 @@ func smtcStart(getState func() State, cb func(action string)) bool {
 	// show "Unknown app"). Must be called before any COM work.
 	if aumid, err := syscall.UTF16PtrFromString("navidrome.tui"); err == nil {
 		procSetAUMID.Call(uintptr(unsafe.Pointer(aumid)))
+	}
+	// Register a friendly display name for the AUMID so the media flyout
+	// shows "Navidrome TUI" instead of the raw app id.
+	if k, _, err := registry.CreateKey(registry.CURRENT_USER,
+		`Software\Classes\AppUserModelId\navidrome.tui`, registry.SET_VALUE); err == nil {
+		_ = k.SetStringValue("", "Navidrome TUI")
+		_ = k.Close()
 	}
 
 	ok := make(chan bool, 1)

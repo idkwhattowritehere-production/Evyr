@@ -74,6 +74,7 @@ func (p *Player) stop() {
 	p.playing = false
 	p.paused = false
 	p.eof = false
+	p.ended = false // critical: otherwise onEnd never fires for the next track
 	p.played = 0
 	p.mu.Unlock()
 
