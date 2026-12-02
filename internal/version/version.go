@@ -2,4 +2,4 @@
 // (shown in the Discord Rich Presence tooltip and used by releases).
 package version
 
-const Version = "0.1.10"
+const Version = "0.1.11"

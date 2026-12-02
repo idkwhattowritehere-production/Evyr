@@ -35,6 +35,7 @@ var (
 	procCreateString    = combase.NewProc("WindowsCreateString")
 	procDeleteString    = combase.NewProc("WindowsDeleteString")
 	procGetConsoleWnd   = syscall.NewLazyDLL("kernel32.dll").NewProc("GetConsoleWindow")
+	procGetModuleFile   = syscall.NewLazyDLL("kernel32.dll").NewProc("GetModuleFileNameW")
 
 	shell32            = syscall.NewLazyDLL("shell32.dll")
 	procSetAUMID       = shell32.NewProc("SetCurrentProcessExplicitAppUserModelID")
@@ -116,25 +117,22 @@ func smtcStart(getState func() State, cb func(action string)) bool {
 	if err := combase.Load(); err != nil {
 		return false
 	}
+
+	// Give the process an AppUserModelID and register a friendly name for
+	// it BEFORE any window/COM work: the media flyout resolves the app
+	// label through HKCU\Software\Classes\AppUserModelId\<AUMID>, and the
+	// shell only honors the AUMID set before the first window exists.
+	if aumid, err := syscall.UTF16PtrFromString("navidrome.tui"); err == nil {
+		procSetAUMID.Call(uintptr(unsafe.Pointer(aumid)))
+	}
+	registerAUMIDName()
+
 	hwnd := smtcWindow()
 	if hwnd == 0 {
 		return false
 	}
 	smtcGetSt = getState
 	smtcCb = cb
-
-	// Give the SMTC flyout a proper app identity (otherwise Windows may
-	// show "Unknown app"). Must be called before any COM work.
-	if aumid, err := syscall.UTF16PtrFromString("navidrome.tui"); err == nil {
-		procSetAUMID.Call(uintptr(unsafe.Pointer(aumid)))
-	}
-	// Register a friendly display name for the AUMID so the media flyout
-	// shows "Navidrome TUI" instead of the raw app id.
-	if k, _, err := registry.CreateKey(registry.CURRENT_USER,
-		`Software\Classes\AppUserModelId\navidrome.tui`, registry.SET_VALUE); err == nil {
-		_ = k.SetStringValue("", "Navidrome TUI")
-		_ = k.Close()
-	}
 
 	ok := make(chan bool, 1)
 	go func() {
@@ -500,6 +498,36 @@ func smtcInvoke(this, sender, args uintptr) uintptr {
 	}
 	smtcCb(act)
 	return 0
+}
+
+// registerAUMIDName writes the friendly app name (and icon) for the
+// navidrome.tui AUMID. The shell reads the NAMED value "DisplayName" here
+// when labeling the app in the media flyout; the default (unnamed) value
+// alone is only honored for toast notifications, which is why v0.1.10 still
+// showed "Unknown app".
+func registerAUMIDName() {
+	k, _, err := registry.CreateKey(registry.CURRENT_USER,
+		`Software\Classes\AppUserModelId\navidrome.tui`, registry.SET_VALUE)
+	if err != nil {
+		return
+	}
+	defer k.Close()
+	_ = k.SetStringValue("DisplayName", "Navidrome TUI")
+	_ = k.SetStringValue("", "Navidrome TUI") // default value kept for toasts
+	if exe := exePath(); exe != "" {
+		_ = k.SetStringValue("IconUri", exe)
+	}
+}
+
+// exePath returns the full path of the running executable.
+func exePath() string {
+	buf := make([]uint16, 512)
+	n, _, _ := procGetModuleFile.Call(0,
+		uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	if n == 0 || int(n) >= len(buf) {
+		return ""
+	}
+	return syscall.UTF16ToString(buf[:n])
 }
 
 // --- window selection ---

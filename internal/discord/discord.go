@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sync/atomic"
 	"time"
 
 	"github.com/idkwhattowritehere-production/navidrome-tui/internal/version"
@@ -35,14 +34,29 @@ type Info struct {
 
 // IPC opcode numbers (Discord RPC protocol).
 const (
-	opHandshake   = 0
-	opFrame       = 1
-	opSetActivity = 1 // cmd inside an opFrame payload
+	opHandshake = 0
+	opFrame     = 1
+	opClose     = 2
 )
+
+// rpcResponse is the envelope Discord answers every command with.
+type rpcResponse struct {
+	Cmd   string          `json:"cmd"`
+	Evt   string          `json:"evt"`
+	Nonce string          `json:"nonce"`
+	Data  json.RawMessage `json:"data"`
+}
+
+// rpcError is the Data of an ERROR response.
+type rpcError struct {
+	Code    int    `json:"code"`
+	Message string `json:"message"`
+}
 
 var (
 	getFn func() Info
-	dead  int32 // set by the reader goroutine when the connection drops
+	// poll interval; a var so tests can speed the loop up.
+	tickInterval = 2 * time.Second
 )
 
 // Start launches the presence goroutine. getInfo is polled twice a second;
@@ -55,14 +69,9 @@ func Start(getInfo func() Info) {
 func loop() {
 	var conn io.ReadWriteCloser
 	var lastSig string
-	tick := time.NewTicker(2 * time.Second)
+	tick := time.NewTicker(tickInterval)
 	defer tick.Stop()
 	for range tick.C {
-		if conn != nil && atomic.LoadInt32(&dead) == 1 {
-			conn.Close()
-			conn = nil
-			atomic.StoreInt32(&dead, 0)
-		}
 		if conn == nil {
 			c, err := dialIPC()
 			if err != nil {
@@ -70,22 +79,23 @@ func loop() {
 			}
 			if err := handshake(c); err != nil {
 				c.Close()
+				logErr("handshake: %v", err)
 				continue
 			}
 			conn = c
-			go drain(c)
 			lastSig = "" // force a full update after (re)connect
 		}
 		if getFn == nil {
 			continue
 		}
-		sig, activity := buildActivity(getFn(), lastSig)
+		sig, activity := buildActivity(getFn())
 		if sig == lastSig {
 			continue
 		}
 		if err := sendActivity(conn, activity); err != nil {
 			conn.Close()
 			conn = nil
+			logErr("set activity: %v", err)
 			continue
 		}
 		lastSig = sig
@@ -94,7 +104,7 @@ func loop() {
 
 // buildActivity computes a change signature and the activity payload for the
 // current playback state. A nil activity clears the presence.
-func buildActivity(in Info, _ string) (string, any) {
+func buildActivity(in Info) (string, any) {
 	if !in.Playing || in.Title == "" {
 		return "off", nil // cleared once, then sig matches and no resend
 	}
@@ -129,42 +139,109 @@ func buildActivity(in Info, _ string) (string, any) {
 	return sig, activity
 }
 
+// handshake performs the op-0 handshake and validates the READY reply. A
+// rejected client id arrives as a CLOSE (op 2) frame — that must not be
+// mistaken for success.
 func handshake(c io.ReadWriteCloser) error {
 	hb, err := json.Marshal(map[string]any{"v": 1, "client_id": clientID})
 	if err != nil {
 		return err
 	}
+	setDeadline(c, 5*time.Second)
 	if err := writeFrame(c, opHandshake, hb); err != nil {
 		return err
 	}
-	_, _, err = readFrame(c) // READY frame; content not needed
-	return err
+	op, payload, err := readFrame(c)
+	if err != nil {
+		return fmt.Errorf("no READY: %w", err)
+	}
+	var resp rpcResponse
+	if err := json.Unmarshal(payload, &resp); err != nil {
+		return nil // unexpected shape — accept anyway
+	}
+	if op == opClose || resp.Evt == "ERROR" || resp.Evt == "CLOSE" {
+		return fmt.Errorf("rejected: %s", decodeErr(resp))
+	}
+	return nil
 }
 
-func sendActivity(c io.Writer, activity any) error {
+func sendActivity(c io.ReadWriteCloser, activity any) error {
+	nonce := fmt.Sprintf("%d", time.Now().UnixNano())
 	payload, err := json.Marshal(map[string]any{
 		"cmd": "SET_ACTIVITY",
 		"args": map[string]any{
 			"pid":      os.Getpid(),
 			"activity": activity,
 		},
-		"nonce": fmt.Sprintf("%d", time.Now().UnixNano()),
+		"nonce": nonce,
 	})
 	if err != nil {
 		return err
 	}
-	return writeFrame(c, opFrame, payload)
+	setDeadline(c, 5*time.Second)
+	if err := writeFrame(c, opFrame, payload); err != nil {
+		return err
+	}
+	// Wait for the ACK with the matching nonce; skip stray frames.
+	for {
+		op, body, err := readFrame(c)
+		if err != nil {
+			return fmt.Errorf("no ack: %w", err)
+		}
+		var resp rpcResponse
+		if err := json.Unmarshal(body, &resp); err != nil {
+			continue
+		}
+		if resp.Nonce != "" && resp.Nonce != nonce {
+			continue
+		}
+		if op == opClose || resp.Evt == "ERROR" {
+			return fmt.Errorf("rejected: %s", decodeErr(resp))
+		}
+		return nil
+	}
 }
 
-// drain keeps reading frames so Discord's side never blocks; it marks the
-// connection dead when the read fails.
-func drain(c io.ReadWriteCloser) {
-	for {
-		if _, _, err := readFrame(c); err != nil {
-			atomic.StoreInt32(&dead, 1)
-			return
+func decodeErr(resp rpcResponse) string {
+	var e rpcError
+	if json.Unmarshal(resp.Data, &e) == nil && e.Message != "" {
+		return fmt.Sprintf("%s (code %d)", e.Message, e.Code)
+	}
+	if resp.Evt != "" {
+		return resp.Evt
+	}
+	return "unknown error"
+}
+
+// setDeadline applies a read/write deadline when the transport supports it
+// (Windows needs the pipe opened with FILE_FLAG_OVERLAPPED for that).
+func setDeadline(c io.ReadWriteCloser, d time.Duration) {
+	type deadliner interface{ SetDeadline(time.Time) error }
+	if dl, ok := c.(deadliner); ok {
+		_ = dl.SetDeadline(time.Now().Add(d))
+	}
+}
+
+// logErr appends protocol errors to a small log file so a non-working
+// presence can be diagnosed from the user's side.
+func logErr(format string, args ...any) {
+	f, err := os.OpenFile(logPath(), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	fmt.Fprintf(f, "%s discord: %s\n",
+		time.Now().Format("2006-01-02 15:04:05"), fmt.Sprintf(format, args...))
+}
+
+func logPath() string {
+	name := "navidrome-tui.log"
+	for _, dir := range []string{os.Getenv("TEMP"), os.Getenv("TMP"), os.TempDir()} {
+		if dir != "" {
+			return dir + string(os.PathSeparator) + name
 		}
 	}
+	return name
 }
 
 func writeFrame(w io.Writer, op int, payload []byte) error {
@@ -185,6 +262,9 @@ func readFrame(r io.Reader) (int, []byte, error) {
 	}
 	op := int(binary.LittleEndian.Uint32(hdr[0:4]))
 	n := binary.LittleEndian.Uint32(hdr[4:8])
+	if n > 1<<20 {
+		return 0, nil, fmt.Errorf("frame too large: %d", n)
+	}
 	payload := make([]byte, n)
 	if _, err := io.ReadFull(r, payload); err != nil {
 		return 0, nil, err
