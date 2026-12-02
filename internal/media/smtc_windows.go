@@ -206,7 +206,10 @@ func smtcInit(hwnd uintptr) bool {
 	}
 
 	var token int64
-	if !okHR(vcall(c, 32, uintptr(unsafe.Pointer(&eventHandler{vt: &delegateVtbl[0]})),
+	// smtcHandler must live at package level: Windows stores the delegate
+	// pointer at registration and fires it later — a stack-allocated object
+	// would dangle and crash on the first button press.
+	if !okHR(vcall(c, 32, uintptr(unsafe.Pointer(&smtcHandler)),
 		uintptr(unsafe.Pointer(&token)))) {
 		// Avoid leaving a half-registered ("Unknown app", stuck) SMTC
 		// entry behind; fall back to global hotkeys instead.
@@ -433,6 +436,10 @@ func delHStr(h uintptr) {
 // WinRT event delegates derive from IUnknown only: the vtable is
 // QueryInterface, AddRef, Release, Invoke (Invoke at slot 3).
 
+// smtcHandler is the singleton delegate object; it must outlive smtcInit
+// because Windows keeps the pointer and invokes it on button presses.
+var smtcHandler = eventHandler{vt: &delegateVtbl[0]}
+
 var delegateVtbl = [4]uintptr{
 	syscall.NewCallback(delegateQueryInterface),
 	syscall.NewCallback(delegateAddRef),
@@ -461,13 +468,6 @@ func delegateQueryInterface(this, riid, out uintptr) uintptr {
 
 func delegateAddRef(this uintptr) uintptr  { return uintptr(atomic.AddInt32(&delegateRc, 1)) }
 func delegateRelease(this uintptr) uintptr { return uintptr(atomic.AddInt32(&delegateRc, -1)) }
-
-func delegateGetTrustLevel(this, out uintptr) uintptr {
-	if out != 0 {
-		*(*int32)(unsafe.Pointer(out)) = 0
-	}
-	return 0
-}
 
 func smtcInvoke(this, sender, args uintptr) uintptr {
 	if args == 0 || smtcCb == nil {
