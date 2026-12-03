@@ -244,3 +244,42 @@ func TestWrapText(t *testing.T) {
 		t.Fatalf("empty wrap = %v", got)
 	}
 }
+
+func TestNowPlayingLyricsCenteredAndSpaced(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.lyrics = []lrclib.Line{
+		{Time: 0, Text: "one"}, {Time: 4 * time.Second, Text: "two"},
+		{Time: 8 * time.Second, Text: "three"}, {Time: 12 * time.Second, Text: "four"},
+		{Time: 16 * time.Second, Text: "five"}, {Time: 20 * time.Second, Text: "six"},
+	}
+	a.lyricsTrackID = "s1"
+	a.position = 17 * time.Second // active = "five"
+	rows := a.lyricsWindow(6, 40) // 6 text lines -> 11 display rows
+	if len(rows) != 11 {
+		t.Fatalf("display rows = %d, want 11", len(rows))
+	}
+	if !strings.Contains(stripA(rows[5]), "five") {
+		t.Fatalf("active line not centered: %q", stripA(strings.Join(rows, "|")))
+	}
+	// Double spacing: text rows alternate with blank rows.
+	if !strings.Contains(stripA(rows[3]), "four") || rows[4] != "" {
+		t.Fatalf("expected blank row between lyric lines: %q", stripA(strings.Join(rows, "|")))
+	}
+}
+
+func TestNowPlayingProgressBar(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 120, 40
+	a.showLogin = false
+	a.view = viewNowPlaying
+	a.current = &subsonic.Song{ID: "s", Title: "T", Artist: "A", Duration: 200}
+	a.duration = 200 * time.Second
+	a.position = 50 * time.Second
+	out := stripA(a.renderNowPlaying())
+	if !strings.Contains(out, "0:50") || !strings.Contains(out, "3:20") {
+		t.Fatalf("progress timestamps missing: %q", out)
+	}
+	if !strings.Contains(out, "━") {
+		t.Fatal("progress bar missing")
+	}
+}

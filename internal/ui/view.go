@@ -679,6 +679,9 @@ func (a *App) renderNowPlaying() string {
 	}
 	left = append(left, "  "+dimStyle.Render(state), "")
 
+	// Thin progress bar, as wide as the cover, right above the buttons.
+	left = append(left, a.npProgress(cols), "")
+
 	// Transport buttons under the cover (clickable, same handlers as the bar).
 	playGlyph := "\u23f8"
 	if a.paused {
@@ -700,10 +703,10 @@ func (a *App) renderNowPlaying() string {
 			lyrW = 20
 		}
 	}
-	right := a.lyricsWindow(9, lyrW)
+	right := a.lyricsWindow(11, lyrW)
 
 	gap := strings.TrimSuffix(strings.Repeat(strings.Repeat(" ", 8)+"\n", len(left)), "\n")
-	content := lipgloss.JoinHorizontal(lipgloss.Top,
+	content := lipgloss.JoinHorizontal(lipgloss.Center,
 		strings.Join(left, "\n"), gap, strings.Join(right, "\n"))
 	contentLines := strings.Split(content, "\n")
 
@@ -731,7 +734,13 @@ func (a *App) renderNowPlaying() string {
 		oy = 0
 	}
 
-	btnY := oy + 2 + btnIdx // header + blank + content offset
+	// JoinHorizontal(Center) pads the shorter column on both sides; account
+	// for that when locating the buttons row on screen.
+	leftPad := 0
+	if rh := len(contentLines); rh > len(left) {
+		leftPad = (rh - len(left)) / 2
+	}
+	btnY := oy + 2 + leftPad + btnIdx // header + blank + content offset
 	bx := ox + btnPad
 	a.addClick(bx-2, btnY, bx+2, btnY+1, ckBtnPrev, 0)
 	a.addClick(bx+2, btnY, bx+6, btnY+1, ckBtnPlay, 0)
@@ -739,6 +748,35 @@ func (a *App) renderNowPlaying() string {
 
 	block := strings.Join(lines, "\n")
 	return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, block)
+}
+
+// npProgress renders the thin Now Playing progress row: elapsed time, bar,
+// remaining/total time — the whole row is exactly cols cells wide (the cover
+// width).
+func (a *App) npProgress(cols int) string {
+	mmss := func(d time.Duration) string {
+		if d < 0 {
+			d = 0
+		}
+		return fmt.Sprintf("%d:%02d", int(d.Minutes()), int(d.Seconds())%60)
+	}
+	pos, dur := mmss(a.position), mmss(a.duration)
+	barW := cols - len(pos) - len(dur) - 2
+	if barW < 3 {
+		barW = 3
+	}
+	fill := 0.0
+	if a.duration > 0 {
+		fill = float64(a.position) / float64(a.duration)
+		if fill > 1 {
+			fill = 1
+		}
+	}
+	filled := int(fill * float64(barW-1))
+	bar := accentStyle.Render(strings.Repeat("\u2501", filled)) +
+		dimStyle.Render("\u25cb") +
+		dimStyle.Render(strings.Repeat("\u2501", barW-1-filled))
+	return " " + pos + " " + bar + " " + dur
 }
 
 // npCols returns the cover width (in cells) used on the Now Playing screen.
@@ -796,8 +834,11 @@ func (a *App) activeLyricIdx() int {
 }
 
 func (a *App) lyricsWindow(rows, w int) []string {
-	out := make([]string, rows)
-	mid := rows / 2
+	// Display height: one blank row between lyric lines, so the block is
+	// double-spaced and vertically centered around the active line.
+	h := rows*2 - 1
+	out := make([]string, h)
+	mid := h / 2
 	switch {
 	case a.lyricsLoading:
 		out[mid] = dimStyle.Render("  Loading lyrics " + spinner[a.spinner%len(spinner)])
@@ -824,44 +865,69 @@ func (a *App) lyricsWindow(rows, w int) []string {
 			wrows = append(wrows, wrow{idx: i, part: pi, text: p})
 		}
 	}
-	activeRow := -1
-	if active >= 0 {
-		for j, r := range wrows {
-			if r.idx == active {
-				activeRow = j
-				break
-			}
+	// Interleave blank rows between lyric lines.
+	type drow struct {
+		wrow
+		blank bool
+	}
+	var drows []drow
+	for i, r := range wrows {
+		if i > 0 && wrows[i-1].idx != r.idx {
+			drows = append(drows, drow{blank: true})
 		}
+		drows = append(drows, drow{wrow: r})
 	}
-	start := 0
-	if activeRow >= 0 {
-		start = activeRow - mid
-	}
-	if max := len(wrows) - rows; start > max {
-		start = max
-	}
-	if start < 0 {
-		start = 0
-	}
+	blankAt := func(i int) string { return "" }
+
 	activeSty := accentStyle.Copy().Bold(true)
-	for i := 0; i < rows; i++ {
-		j := start + i
-		if j >= len(wrows) {
-			continue
+	fill := func(i int, d drow) {
+		if d.blank {
+			out[i] = blankAt(i)
+			return
 		}
-		r := wrows[j]
-		text := r.text
-		if r.idx == active && r.part == 0 {
+		text := d.text
+		if d.idx == active && d.part == 0 {
 			text = "\u266a " + text
 		}
 		switch {
-		case r.idx == active:
+		case d.idx == active:
 			out[i] = activeSty.Render(text)
-		case active >= 0 && r.idx < active:
+		case active >= 0 && d.idx < active:
 			out[i] = titleStyle.Render(text)
 		default:
 			out[i] = dimStyle.Render(text)
 		}
+	}
+
+	if active < 0 {
+		// Unsynced lyrics (or no active line yet): center the whole block.
+		offset := (h - len(drows)) / 2
+		if offset < 0 {
+			offset = 0
+		}
+		for i, d := range drows {
+			if offset+i >= h {
+				break
+			}
+			fill(offset+i, d)
+		}
+		return out
+	}
+	// Synced: pin the active lyric row (its first wrapped row) to the middle.
+	activeRow := 0
+	for j, d := range drows {
+		if !d.blank && d.idx == active {
+			activeRow = j
+			break
+		}
+	}
+	start := activeRow - mid // may be negative: blanks pad top/bottom
+	for i := 0; i < h; i++ {
+		j := start + i
+		if j < 0 || j >= len(drows) {
+			continue
+		}
+		fill(i, drows[j])
 	}
 	return out
 }
