@@ -14,10 +14,13 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 
 	"github.com/idkwhattowritehere-production/Evyr/internal/config"
+	"github.com/idkwhattowritehere-production/Evyr/internal/discord"
 	"github.com/idkwhattowritehere-production/Evyr/internal/lrclib"
 	"github.com/idkwhattowritehere-production/Evyr/internal/media"
 	"github.com/idkwhattowritehere-production/Evyr/internal/player"
 	"github.com/idkwhattowritehere-production/Evyr/internal/subsonic"
+	"github.com/idkwhattowritehere-production/Evyr/internal/update"
+	"github.com/idkwhattowritehere-production/Evyr/internal/version"
 )
 
 type viewKind int
@@ -129,6 +132,97 @@ func (a *App) applySort() {
 	}
 }
 
+// UpdateAvailMsg is sent from main when the startup update check (or a
+// manual one) finds a newer release.
+type UpdateAvailMsg struct{ Version string }
+
+type updateCheckedMsg struct {
+	newer   bool
+	version string
+	err     string
+}
+
+type updateResultMsg struct {
+	result  update.Result
+	version string
+	err     string
+}
+
+func (a *App) discordEnabled() bool {
+	if a.cfg == nil {
+		return true
+	}
+	return config.Bool(a.cfg.DiscordRPC, true)
+}
+
+func (a *App) scrobbling() bool {
+	if a.cfg == nil {
+		return true
+	}
+	return config.Bool(a.cfg.Scrobble, true)
+}
+
+func (a *App) autoUpdate() bool {
+	if a.cfg == nil {
+		return true
+	}
+	return config.Bool(a.cfg.AutoUpdate, true)
+}
+
+// toggleSetting flips one of the settings-screen toggles and persists it.
+func (a *App) toggleSetting(idx int) tea.Cmd {
+	if a.cfg == nil {
+		a.cfg = &config.Config{}
+	}
+	var v bool
+	switch idx {
+	case 0:
+		v = !a.discordEnabled()
+		a.cfg.DiscordRPC = &v
+		discord.SetEnabled(v)
+		a.setStatus("Discord Rich Presence: %s", onOff(v))
+	case 1:
+		v = !a.scrobbling()
+		a.cfg.Scrobble = &v
+		a.setStatus("Scrobbling: %s", onOff(v))
+	case 2:
+		v = !a.autoUpdate()
+		a.cfg.AutoUpdate = &v
+		a.setStatus("Update check on start: %s", onOff(v))
+	default:
+		return nil
+	}
+	_ = config.Save(a.cfg)
+	return nil
+}
+
+func (a *App) checkUpdatesCmd() tea.Cmd {
+	a.setStatus("Checking for updates…")
+	return func() tea.Msg {
+		newer, ver, err := update.Check(version.Version)
+		errStr := ""
+		if err != nil {
+			errStr = err.Error()
+		}
+		return updateCheckedMsg{newer: newer, version: ver, err: errStr}
+	}
+}
+
+func (a *App) installUpdateCmd() tea.Cmd {
+	if a.updateBusy {
+		return nil
+	}
+	a.updateBusy = true
+	return func() tea.Msg {
+		res, ver, err := update.Install()
+		errStr := ""
+		if err != nil {
+			errStr = err.Error()
+		}
+		return updateResultMsg{result: res, version: ver, err: errStr}
+	}
+}
+
 type repeatMode int
 
 const (
@@ -189,6 +283,10 @@ type App struct {
 	customRow    int
 	customBGIdx  int
 	customAccIdx int
+
+	updateOpen    bool
+	updateVersion string
+	updateBusy    bool
 
 	lyrics        []lrclib.Line
 	lyricsTrackID string
@@ -620,9 +718,11 @@ func (a *App) playQueue(index int) tea.Cmd {
 	}
 	client := a.client
 	id := song.ID
-	go func() {
-		_ = client.ScrobbleNowPlaying(id)
-	}()
+	if a.scrobbling() {
+		go func() {
+			_ = client.ScrobbleNowPlaying(id)
+		}()
+	}
 	return tea.Batch(a.loadLyricsCmd(), a.loadNPCoverCmd())
 }
 
@@ -1126,7 +1226,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return a, nil
 
 	case trackEndedMsg:
-		if a.current != nil && a.client != nil {
+		if a.current != nil && a.client != nil && a.scrobbling() {
 			client, id := a.client, a.current.ID
 			go func() {
 				_ = client.ScrobblePlayed(id)
@@ -1136,6 +1236,44 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case MediaMsg:
 		return a, a.mediaAction(string(m))
+
+	case UpdateAvailMsg:
+		a.updateVersion = m.Version
+		a.updateOpen = true
+		return a, nil
+
+	case updateCheckedMsg:
+		if m.err != "" {
+			a.setStatus("✗ Update check failed: %s", m.err)
+			return a, nil
+		}
+		if m.newer {
+			a.updateVersion = m.version
+			a.updateOpen = true
+			return a, nil
+		}
+		a.setStatus("Evyr v%s — you are up to date", version.Version)
+		return a, nil
+
+	case updateResultMsg:
+		a.updateBusy = false
+		if m.err != "" {
+			a.setStatus("✗ Update failed: %s", m.err)
+			return a, nil
+		}
+		switch m.result {
+		case update.ResultRestart:
+			a.setStatus("Updating Evyr to %s…", m.version)
+			a.quitting = true
+			return a, tea.Quit
+		case update.ResultInPlace:
+			a.updateOpen = false
+			a.setStatus("Updated to %s — restart Evyr to apply", m.version)
+		case update.ResultLink:
+			a.updateOpen = false
+			a.setStatus("Opened the releases page in your browser")
+		}
+		return a, nil
 
 	case tea.KeyMsg:
 		return a.handleKey(m)
@@ -1163,6 +1301,22 @@ func (a *App) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return a, a.connectClient(url, user, pass)
 		}
 		return a, cmd
+	}
+
+	if a.updateOpen {
+		switch key {
+		case "ctrl+c":
+			a.quitting = true
+			return a, tea.Quit
+		case "enter":
+			return a, a.installUpdateCmd()
+		case "u":
+			update.OpenReleases()
+			a.updateOpen = false
+		case "esc":
+			a.updateOpen = false
+		}
+		return a, nil
 	}
 
 	if a.sortOpen {
@@ -1427,6 +1581,18 @@ func (a *App) dispatchClick(c click) (tea.Model, tea.Cmd) {
 		a.sortOpen = false
 		a.setStatus("Sorted by %s", sortOptions(a.view)[c.idx])
 		return a, nil
+	case ckToggle:
+		if a.view == viewSettings {
+			return a, a.toggleSetting(c.idx)
+		}
+	case ckCheckUpd:
+		return a, a.checkUpdatesCmd()
+	case ckUpdInstall:
+		return a, a.installUpdateCmd()
+	case ckUpdLink:
+		update.OpenReleases()
+		a.updateOpen = false
+		return a, nil
 	}
 	return a, nil
 }
@@ -1528,16 +1694,24 @@ func (a *App) openArtist() tea.Cmd {
 }
 
 func (a *App) handleSettingsKey(key string) tea.Cmd {
+	maxCursor := len(themes) + 3 // 3 toggles + check-updates button
 	switch key {
 	case "up", "k":
 		if a.themeCursor > 0 {
 			a.themeCursor--
 		}
 	case "down", "j":
-		if a.themeCursor < len(themes)-1 {
+		if a.themeCursor < maxCursor {
 			a.themeCursor++
 		}
 	case "enter":
+		if a.themeCursor >= len(themes) {
+			idx := a.themeCursor - len(themes)
+			if idx == 3 {
+				return a.checkUpdatesCmd()
+			}
+			return a.toggleSetting(idx)
+		}
 		if themes[a.themeCursor].Name == "custom" {
 			a.customRow = 0
 			for i, c := range bgOptions {

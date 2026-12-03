@@ -2,11 +2,13 @@ package ui
 
 import (
 	"fmt"
-	"github.com/idkwhattowritehere-production/Evyr/internal/subsonic"
 	"strings"
 	"time"
 
 	"github.com/charmbracelet/lipgloss"
+
+	"github.com/idkwhattowritehere-production/Evyr/internal/subsonic"
+	"github.com/idkwhattowritehere-production/Evyr/internal/version"
 )
 
 const sidebarWidth = 22
@@ -26,6 +28,10 @@ const (
 	ckSortOption
 	ckCustomBG
 	ckCustomAcc
+	ckToggle
+	ckCheckUpd
+	ckUpdInstall
+	ckUpdLink
 )
 
 type click struct {
@@ -43,6 +49,10 @@ func (a *App) View() string {
 		return ""
 	}
 	a.clicks = nil
+
+	if a.updateOpen {
+		return a.renderUpdateModal()
+	}
 
 	if a.sortOpen && len(sortOptions(a.view)) > 0 {
 		return a.renderSortModal()
@@ -493,7 +503,102 @@ func (a *App) renderSettings() string {
 		}
 		b.WriteString(cursor + marker + name + " " + swatch + "\n")
 	}
+
+	opts := a.settingOptions()
+	b.WriteString("\n" + dimStyle.Render("  Options — enter to toggle") + "\n\n")
+	for i, o := range opts {
+		y := 3 + len(themes) + 3 + i
+		if o.kind == settingCheckUpd {
+			a.addClick(sidebarWidth, y, a.width-2, y+1, ckCheckUpd, 0)
+		} else {
+			a.addClick(sidebarWidth, y, a.width-2, y+1, ckToggle, i)
+		}
+		cursor := "   "
+		label := dimStyle.Render(fmt.Sprintf(" %-30s", o.name))
+		if a.themeCursor == len(themes)+i && !a.focusSide {
+			cursor = " ▸ "
+			label = titleStyle.Render(fmt.Sprintf(" %-30s", o.name))
+		}
+		var value string
+		if o.kind == settingCheckUpd {
+			value = accentStyle.Render("[ Check updates now ]")
+		} else if o.on {
+			value = accentStyle.Render("on ")
+		} else {
+			value = dimStyle.Render("off")
+		}
+		b.WriteString(cursor + label + " " + value + "\n")
+	}
 	return b.String()
+}
+
+type settingOpt struct {
+	name string
+	on   bool
+	kind settingKind
+}
+
+type settingKind int
+
+const (
+	settingDiscord settingKind = iota
+	settingScrobble
+	settingAutoUpdate
+	settingCheckUpd
+)
+
+func (a *App) settingOptions() []settingOpt {
+	return []settingOpt{
+		{"Discord Rich Presence", a.discordEnabled(), settingDiscord},
+		{"Scrobble to Navidrome", a.scrobbling(), settingScrobble},
+		{"Check updates on start", a.autoUpdate(), settingAutoUpdate},
+		{"Check for a new version now", false, settingCheckUpd},
+	}
+}
+
+func (a *App) renderUpdateModal() string {
+	boxW := 52
+	ox := (a.width - boxW) / 2
+	if ox < 0 {
+		ox = 0
+	}
+	boxH := 7 + 2 // content lines + border
+	oy := (a.height - boxH) / 2
+	if oy < 0 {
+		oy = 0
+	}
+
+	btn := "[ Update now ]"
+	btn2 := "[ Releases page ]"
+	lines := []string{
+		accentStyle.Render(" UPDATE AVAILABLE"),
+		"",
+		fmt.Sprintf("Evyr %s is available (you have v%s).", a.updateVersion, version.Version),
+		"",
+		accentStyle.Render(btn) + "   " + dimStyle.Render(btn2),
+		"",
+		dimStyle.Render(" enter update · u releases page · esc close"),
+	}
+	for i, l := range lines {
+		pad := boxW - 4 - lipgloss.Width(l)
+		if pad < 0 {
+			pad = 0
+		}
+		lines[i] = l + strings.Repeat(" ", pad)
+	}
+
+	btnRow := oy + 1 + 4 // border + lines[4]
+	a.addClick(ox+2, btnRow, ox+2+lipgloss.Width(btn), btnRow+1, ckUpdInstall, 0)
+	a.addClick(ox+2+lipgloss.Width(btn)+3, btnRow, ox+2+lipgloss.Width(btn)+3+lipgloss.Width(btn2), btnRow+1, ckUpdLink, 0)
+
+	var b strings.Builder
+	b.WriteString(accentStyle.Render("┌"+strings.Repeat("─", boxW-2)+"┐") + "\n")
+	for _, l := range lines {
+		b.WriteString(accentStyle.Render("│") + " " + l + " " + accentStyle.Render("│") + "\n")
+	}
+	b.WriteString(accentStyle.Render("└" + strings.Repeat("─", boxW-2) + "┘"))
+	box := b.String()
+	return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, box)
 }
 
 func (a *App) renderDetail(h int) string {

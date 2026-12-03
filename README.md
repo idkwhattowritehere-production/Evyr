@@ -16,8 +16,9 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 - **Themes** — built-in presets: spotify, gruvbox, dracula, github, everforest, material, matrix, nord, tokyonight, plus a **custom theme** editor (pick background and accent from swatches, readable colors are derived automatically)
 - **Now Playing screen** — press `L` for a full-screen borderless view: a large cover with the title, artist, a **progress bar** and **clickable transport buttons** (prev / play-pause / next) on the left, **synced lyrics from LRCLIB** on the right — 11 double-spaced lines vertically centered around the karaoke-style highlighted line, long lines wrap instead of being cut off (plain, unsynced lyrics supported too)
 - **System media integration** — on Linux the app registers as an MPRIS2 player (control playback from your desktop media menu); on Windows it registers as a **system media source (SMTC)**: it appears in the volume flyout / media overlay as "Evyr" with playback buttons, track title/artist/album, a cover-art thumbnail and a seek bar, and hardware media keys work globally (plain hotkeys as fallback if SMTC is unavailable)
-- **Discord Rich Presence** — shows "Listening to Evyr" with the current track and artist, a live progress timestamp, the client version on the icon tooltip and a "Get Evyr" button (works when Discord is running)
+- **Discord Rich Presence** — shows "Listening to Evyr" with the current track and artist, a live progress timestamp, a play/pause badge icon on the cover, the "Terminal client for Subsonic API servers" icon tooltip and a "Get Evyr" button (works when Discord is running)
 - **Scrobbling** — reports "now playing" to Navidrome when a track starts and records the play when it finishes (play counts, last.fm scrobbling via Navidrome work as usual)
+- **Auto updates** — the app checks GitHub for a newer release on start and offers to update in place; Discord RPC, scrobbling and the update check can each be toggled in Settings (plus a manual "Check updates" button)
 - **Mouse support** — click sidebar, album/song cards, theme list, player buttons; scroll with the wheel
 - **Runs as `evyr`** — one static binary: install it once (`make install` or the install script) and launch it by typing `evyr` in any terminal
 
@@ -68,16 +69,20 @@ curl -fsSL https://raw.githubusercontent.com/idkwhattowritehere-production/Evyr/
 is not on your `PATH`, the script prints the exact `export PATH=...` line to add
 to your shell profile.)
 
-**Windows** — put `evyr.exe` into a folder that is on your `PATH`, e.g. create
-`%USERPROFILE%\bin`, copy `evyr.exe` there and add it to your user `PATH`:
+**Windows** — run the installer script in PowerShell (per-user, no admin needed;
+add `-System` to install for all users into Program Files):
 
 ```powershell
-New-Item -ItemType Directory -Force "$env:USERPROFILE\bin"
-Copy-Item .\evyr.exe "$env:USERPROFILE\bin"
-[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:USERPROFILE\bin", "User")
+Set-ExecutionPolicy -Scope Process Bypass -Force
+.\install.ps1
 ```
 
-Restart the terminal, and `evyr` works in cmd, PowerShell and Windows Terminal.
+It downloads the latest `evyr.exe` into `%LOCALAPPDATA%\Programs\evyr`, adds that
+to your user `PATH` and records the install location so the in-app updater can
+replace the binary automatically. Restart the terminal, and `evyr` works in cmd,
+PowerShell and Windows Terminal. (Manual alternative: copy `evyr.exe` to any
+folder on your `PATH` — the app will then simply open the releases page when an
+update is available instead of updating itself.)
 
 ## Usage
 

@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"os"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -12,6 +13,8 @@ import (
 	"github.com/idkwhattowritehere-production/Evyr/internal/player"
 	"github.com/idkwhattowritehere-production/Evyr/internal/subsonic"
 	"github.com/idkwhattowritehere-production/Evyr/internal/ui"
+	"github.com/idkwhattowritehere-production/Evyr/internal/update"
+	"github.com/idkwhattowritehere-production/Evyr/internal/version"
 )
 
 func main() {
@@ -30,6 +33,7 @@ func main() {
 	media.Start(app.MediaState, func(action string) {
 		p.Send(ui.MediaMsg(action))
 	})
+	discord.SetEnabled(config.Bool(cfgPtr(cfg), true))
 	discord.Start(func() discord.Info {
 		s := app.MediaState()
 		return discord.Info{
@@ -43,6 +47,17 @@ func main() {
 		}
 	})
 
+	// Auto update check a few seconds after startup, so it never gets in
+	// the way of the initial UI.
+	if cfg == nil || config.Bool(cfg.AutoUpdate, true) {
+		go func() {
+			time.Sleep(3 * time.Second)
+			if newer, ver, err := update.Check(version.Version); err == nil && newer {
+				p.Send(ui.UpdateAvailMsg{Version: ver})
+			}
+		}()
+	}
+
 	if _, err := p.Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "Error:", err)
 		os.Exit(1)
@@ -53,4 +68,12 @@ func main() {
 	if ui.CurrentThemeBG() != "" {
 		fmt.Fprint(os.Stdout, "\x1b]111\x1b\\")
 	}
+}
+
+// cfgPtr returns the config's Discord RPC toggle; a nil config keeps the default.
+func cfgPtr(c *config.Config) *bool {
+	if c == nil {
+		return nil
+	}
+	return c.DiscordRPC
 }

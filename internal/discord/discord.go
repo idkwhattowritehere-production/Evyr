@@ -57,6 +57,17 @@ var (
 	tickInterval = 2 * time.Second
 )
 
+// enabled gates the whole presence; toggled from the settings screen.
+var enabled = true
+
+// SetEnabled turns the Rich Presence on or off. Disabling clears the
+// presence from Discord on the next tick; re-enabling reconnects.
+func SetEnabled(on bool) {
+	enabled = on
+}
+
+func isEnabled() bool { return enabled }
+
 // Start launches the presence goroutine. getInfo is polled twice a second;
 // updates are only sent to Discord when something meaningfully changed.
 func Start(getInfo func() Info) {
@@ -70,6 +81,16 @@ func loop() {
 	tick := time.NewTicker(tickInterval)
 	defer tick.Stop()
 	for range tick.C {
+		if !isEnabled() {
+			// Clear the presence once, then drop the connection until re-enabled.
+			if conn != nil {
+				_ = sendActivity(conn, nil)
+				conn.Close()
+				conn = nil
+				lastSig = ""
+			}
+			continue
+		}
 		if conn == nil {
 			c, err := dialIPC()
 			if err != nil {
@@ -122,6 +143,8 @@ func buildActivity(in Info) (string, any) {
 		"assets": map[string]any{
 			"large_image": "icon",
 			"large_text":  "Terminal client for Subsonic API servers",
+			"small_image": smallImage(in),
+			"small_text":  smallText(in),
 		},
 		"buttons": []map[string]string{
 			{"label": "Get Evyr", "url": repoURL},
@@ -135,6 +158,23 @@ func buildActivity(in Info) (string, any) {
 	// after seeks; play/pause/track changes change the signature instantly.
 	sig := fmt.Sprintf("%s|%s|%v|%d", in.Title, in.Artist, in.Paused, end/10000)
 	return sig, activity
+}
+
+// smallImage / smallText add the small badge icon in the corner of the
+// large cover: a play symbol while music plays, a pause symbol when paused.
+// The assets named "play" and "pause" must exist on the Discord application.
+func smallImage(in Info) string {
+	if in.Paused {
+		return "pause"
+	}
+	return "play"
+}
+
+func smallText(in Info) string {
+	if in.Paused {
+		return "Paused"
+	}
+	return "Playing"
 }
 
 // handshake performs the op-0 handshake and validates the READY reply. A

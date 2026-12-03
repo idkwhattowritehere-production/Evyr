@@ -156,6 +156,9 @@ func TestEndToEndPresence(t *testing.T) {
 	if assets == nil || assets["large_image"] != "icon" {
 		t.Errorf("assets = %v", act["assets"])
 	}
+	if assets["small_image"] != "play" || assets["small_text"] != "Playing" {
+		t.Errorf("small asset while playing = %v/%v", assets["small_image"], assets["small_text"])
+	}
 	btns, _ := act["buttons"].([]any)
 	if len(btns) != 1 {
 		t.Fatalf("buttons = %v", act["buttons"])
@@ -194,6 +197,10 @@ func TestPausedOmitsTimestamps(t *testing.T) {
 	}
 	if sig == "off" {
 		t.Error("paused with a track should still have a signature")
+	}
+	assets := m["assets"].(map[string]any)
+	if assets["small_image"] != "pause" || assets["small_text"] != "Paused" {
+		t.Errorf("small asset while paused = %v/%v", assets["small_image"], assets["small_text"])
 	}
 }
 
