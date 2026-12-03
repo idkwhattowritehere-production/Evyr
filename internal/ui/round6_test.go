@@ -16,6 +16,7 @@ func TestSettingsOptionsRowsRender(t *testing.T) {
 	out := stripA(a.renderSettings())
 	for _, want := range []string{
 		"Discord Rich Presence",
+		"Discord: track cover (BETA)",
 		"Scrobble to Navidrome",
 		"Check updates on start",
 		"Check for a new version now",
@@ -27,6 +28,13 @@ func TestSettingsOptionsRowsRender(t *testing.T) {
 	if !strings.Contains(out, "on") {
 		t.Error("defaults should render as on")
 	}
+	// the BETA cover toggle defaults to off
+	a.themeCursor = len(themes) + 1
+	a.handleSettingsKey("enter")
+	if a.cfg == nil || a.cfg.DiscordCover == nil || !*a.cfg.DiscordCover {
+		t.Fatalf("cover toggle must flip default-off to true: %v", a.cfg)
+	}
+	discord.SetCoverEnabled(false) // don't leak into other tests
 }
 
 func TestSettingsToggleEnterFlipsAndSaves(t *testing.T) {
@@ -52,7 +60,7 @@ func TestSettingsCheckUpdatesRowTriggersCmd(t *testing.T) {
 	a := NewApp(nil, nil, nil, nil)
 	a.cfg = &config.Config{}
 	a.view = viewSettings
-	a.themeCursor = len(themes) + 3
+	a.themeCursor = len(themes) + 4
 	if a.checkUpdatesCmd() == nil {
 		t.Fatal("check-updates row must return a cmd")
 	}

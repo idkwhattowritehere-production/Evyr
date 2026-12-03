@@ -28,6 +28,7 @@ type Info struct {
 	Album    string
 	Duration time.Duration
 	Position time.Duration
+	CoverKey string // Subsonic coverArt id, for the BETA cover feature
 }
 
 // IPC opcode numbers (Discord RPC protocol).
@@ -107,7 +108,11 @@ func loop() {
 		if getFn == nil {
 			continue
 		}
-		sig, activity := buildActivity(getFn())
+		info := getFn()
+		if coverEnabled() {
+			refreshCover(info)
+		}
+		sig, activity := buildActivity(info)
 		if sig == lastSig {
 			continue
 		}
@@ -135,14 +140,15 @@ func buildActivity(in Info) (string, any) {
 		}
 		end = time.Now().Add(rem).UnixMilli()
 	}
+	largeImage, largeText := largeAsset()
 	activity := map[string]any{
 		"name":    "Evyr",
 		"type":    2, // LISTENING
 		"details": in.Title,
 		"state":   in.Artist,
 		"assets": map[string]any{
-			"large_image": "icon",
-			"large_text":  "Terminal client for Subsonic API servers",
+			"large_image": largeImage,
+			"large_text":  largeText,
 			"small_image": smallImage(in),
 			"small_text":  smallText(in),
 		},
@@ -155,8 +161,8 @@ func buildActivity(in Info) (string, any) {
 		activity["timestamps"] = map[string]any{"end": end}
 	}
 	// 10s buckets on the end timestamp keep updates rare but correct drift
-	// after seeks; play/pause/track changes change the signature instantly.
-	sig := fmt.Sprintf("%s|%s|%v|%d", in.Title, in.Artist, in.Paused, end/10000)
+	// after seeks; play/pause/track/cover changes change the signature instantly.
+	sig := fmt.Sprintf("%s|%s|%v|%d|%s", in.Title, in.Artist, in.Paused, end/10000, largeImage)
 	return sig, activity
 }
 

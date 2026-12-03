@@ -169,6 +169,14 @@ func (a *App) autoUpdate() bool {
 	return config.Bool(a.cfg.AutoUpdate, true)
 }
 
+// coverEnabled reflects the BETA "track cover in Discord" toggle (off by default).
+func (a *App) coverEnabled() bool {
+	if a.cfg == nil {
+		return false
+	}
+	return config.Bool(a.cfg.DiscordCover, false)
+}
+
 // toggleSetting flips one of the settings-screen toggles and persists it.
 func (a *App) toggleSetting(idx int) tea.Cmd {
 	if a.cfg == nil {
@@ -182,10 +190,19 @@ func (a *App) toggleSetting(idx int) tea.Cmd {
 		discord.SetEnabled(v)
 		a.setStatus("Discord Rich Presence: %s", onOff(v))
 	case 1:
+		v = !a.coverEnabled()
+		a.cfg.DiscordCover = &v
+		discord.SetCoverEnabled(v)
+		if v {
+			a.setStatus("Discord track cover (BETA): on — uploading covers")
+		} else {
+			a.setStatus("Discord track cover (BETA): off")
+		}
+	case 2:
 		v = !a.scrobbling()
 		a.cfg.Scrobble = &v
 		a.setStatus("Scrobbling: %s", onOff(v))
-	case 2:
+	case 3:
 		v = !a.autoUpdate()
 		a.cfg.AutoUpdate = &v
 		a.setStatus("Update check on start: %s", onOff(v))
@@ -315,6 +332,7 @@ type App struct {
 
 	covers       map[string]string
 	coverPending map[string]bool
+	coverData    map[string][]byte // raw bytes per coverArt id, for Discord BETA
 
 	token      int
 	spinner    int
@@ -339,6 +357,7 @@ func NewApp(cfg *config.Config, client *subsonic.Client, pl *player.Player, init
 		volume:       80,
 		covers:       map[string]string{},
 		coverPending: map[string]bool{},
+		coverData:    map[string][]byte{},
 		width:        100,
 		height:       30,
 	}
@@ -736,6 +755,7 @@ func (a *App) MediaState() mediaState {
 		st.Position = a.position
 		st.Playing = true
 		st.Paused = a.paused
+		st.CoverKey = a.current.CoverArt
 		if a.client != nil && a.current.CoverArt != "" {
 			if u, err := a.client.CoverURL(a.current.CoverArt, 300); err == nil {
 				st.ArtURL = u
@@ -743,6 +763,23 @@ func (a *App) MediaState() mediaState {
 		}
 	}
 	return st
+}
+
+// CoverArtByKey downloads the raw cover bytes for a Subsonic coverArt id.
+// Used by the BETA Discord cover feature (upload-to-relay); results are cached.
+func (a *App) CoverArtByKey(key string) []byte {
+	if a.client == nil || key == "" {
+		return nil
+	}
+	if d, ok := a.coverData[key]; ok {
+		return d
+	}
+	data, _, err := a.client.FetchImage(key, 600)
+	if err != nil || len(data) == 0 {
+		return nil
+	}
+	a.coverData[key] = data
+	return data
 }
 
 func (a *App) mediaAction(action string) tea.Cmd {
@@ -1694,7 +1731,7 @@ func (a *App) openArtist() tea.Cmd {
 }
 
 func (a *App) handleSettingsKey(key string) tea.Cmd {
-	maxCursor := len(themes) + 3 // 3 toggles + check-updates button
+	maxCursor := len(themes) + 4 // 4 toggles + check-updates button
 	switch key {
 	case "up", "k":
 		if a.themeCursor > 0 {
@@ -1707,7 +1744,7 @@ func (a *App) handleSettingsKey(key string) tea.Cmd {
 	case "enter":
 		if a.themeCursor >= len(themes) {
 			idx := a.themeCursor - len(themes)
-			if idx == 3 {
+			if idx == 4 {
 				return a.checkUpdatesCmd()
 			}
 			return a.toggleSetting(idx)

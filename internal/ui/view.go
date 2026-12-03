@@ -542,6 +542,7 @@ type settingKind int
 
 const (
 	settingDiscord settingKind = iota
+	settingCover
 	settingScrobble
 	settingAutoUpdate
 	settingCheckUpd
@@ -550,6 +551,7 @@ const (
 func (a *App) settingOptions() []settingOpt {
 	return []settingOpt{
 		{"Discord Rich Presence", a.discordEnabled(), settingDiscord},
+		{"Discord: track cover (BETA)", a.coverEnabled(), settingCover},
 		{"Scrobble to Navidrome", a.scrobbling(), settingScrobble},
 		{"Check updates on start", a.autoUpdate(), settingAutoUpdate},
 		{"Check for a new version now", false, settingCheckUpd},

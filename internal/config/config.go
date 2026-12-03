@@ -17,11 +17,12 @@ type Config struct {
 	CustomBG     string `json:"custom_bg,omitempty"`
 	CustomAccent string `json:"custom_accent,omitempty"`
 
-	// Feature toggles; nil means "default" (all on). Pointers so an absent
-	// key keeps the default instead of turning the feature off.
-	DiscordRPC *bool `json:"discord_rpc,omitempty"`
-	Scrobble   *bool `json:"scrobble,omitempty"`
-	AutoUpdate *bool `json:"auto_update,omitempty"`
+	// Feature toggles; nil means "default". Pointers so an absent key keeps
+	// the default instead of turning the feature off.
+	DiscordRPC   *bool `json:"discord_rpc,omitempty"`
+	Scrobble     *bool `json:"scrobble,omitempty"`
+	AutoUpdate   *bool `json:"auto_update,omitempty"`
+	DiscordCover *bool `json:"discord_cover,omitempty"` // BETA, default off
 }
 
 // Bool resolves a tri-state config flag: nil -> def.

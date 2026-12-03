@@ -34,6 +34,8 @@ func main() {
 		p.Send(ui.MediaMsg(action))
 	})
 	discord.SetEnabled(config.Bool(cfgPtr(cfg), true))
+	discord.SetCoverEnabled(cfg != nil && config.Bool(cfg.DiscordCover, false))
+	discord.SetCoverFetcher(app.CoverArtByKey)
 	discord.Start(func() discord.Info {
 		s := app.MediaState()
 		return discord.Info{
@@ -44,6 +46,7 @@ func main() {
 			Album:    s.Album,
 			Duration: s.Duration,
 			Position: s.Position,
+			CoverKey: s.CoverKey,
 		}
 	})
 
@@ -65,6 +68,7 @@ func main() {
 	if pl != nil {
 		pl.Close()
 	}
+	discord.Shutdown() // best-effort: remove the BETA cover-relay session
 	if ui.CurrentThemeBG() != "" {
 		fmt.Fprint(os.Stdout, "\x1b]111\x1b\\")
 	}

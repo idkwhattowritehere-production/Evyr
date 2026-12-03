@@ -10,6 +10,7 @@ type State struct {
 	Artist   string
 	Album    string
 	ArtURL   string
+	CoverKey string // Subsonic coverArt id (BETA Discord cover feature)
 	Duration time.Duration
 	Position time.Duration
 }
