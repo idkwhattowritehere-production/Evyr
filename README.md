@@ -1,4 +1,4 @@
-#♫ Evyr
+# ♫ Evyr
 
 A Spotify-like terminal user interface client for [Navidrome](https://www.navidrome.org)
 (and any Subsonic-compatible server: Airsonic, Gonic, etc.).
