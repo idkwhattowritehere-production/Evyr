@@ -6,12 +6,14 @@
 #   .\install.ps1 -System    install for all users (run as Administrator):
 #                            %ProgramFiles%\Evyr
 #
-# The install directory is recorded in %LOCALAPPDATA%\evyr\install.txt so the
-# in-app updater can replace the binary automatically.
-
-param([switch]$System)
+# One-liner (per-user install, no execution-policy changes needed):
+#   irm https://raw.githubusercontent.com/idkwhattowritehere-production/Evyr/main/scripts/install.ps1 | iex
+#
+# No param() block on purpose: the script is designed to also run through
+# `| iex`, where a leading param() statement is not allowed.
 
 $ErrorActionPreference = "Stop"
+$System = $args -contains "-System"
 $repo = "idkwhattowritehere-production/Evyr"
 
 if ($System) {

@@ -29,7 +29,7 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 | ![Home page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Homepage.png) | ![Artist page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Artistpage.png) |
 | ![Playlists page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Playlistpage.png) | ![Tracks page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Trackspage.png) |
 | ![Search page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Seatchpage.png) | ![Sort modal](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Sortpage.png) |
-| ![Settings page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Settingspage.png) | |
+| ![Settings page](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Settingspage.png) | ![Now Playing](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/Nowplayingmodal.png) |
 
 ## Install
 
@@ -69,20 +69,21 @@ curl -fsSL https://raw.githubusercontent.com/idkwhattowritehere-production/Evyr/
 is not on your `PATH`, the script prints the exact `export PATH=...` line to add
 to your shell profile.)
 
-**Windows** — run the installer script in PowerShell (per-user, no admin needed;
-add `-System` to install for all users into Program Files):
+**Windows** — the same one-liner in PowerShell (no execution-policy changes
+needed, installs per-user):
 
 ```powershell
-Set-ExecutionPolicy -Scope Process Bypass -Force
-.\install.ps1
+irm https://raw.githubusercontent.com/idkwhattowritehere-production/Evyr/main/scripts/install.ps1 | iex
 ```
 
 It downloads the latest `evyr.exe` into `%LOCALAPPDATA%\Programs\evyr`, adds that
 to your user `PATH` and records the install location so the in-app updater can
 replace the binary automatically. Restart the terminal, and `evyr` works in cmd,
-PowerShell and Windows Terminal. (Manual alternative: copy `evyr.exe` to any
-folder on your `PATH` — the app will then simply open the releases page when an
-update is available instead of updating itself.)
+PowerShell and Windows Terminal. For a system-wide install into Program Files,
+download the script and run it as Administrator: `.\install.ps1 -System`.
+(Manual alternative: copy `evyr.exe` to any folder on your `PATH` — the app will
+then simply open the releases page when an update is available instead of
+updating itself.)
 
 ## Usage
 
