@@ -668,56 +668,91 @@ func (a *App) renderNowPlaying() string {
 	cols := a.npCols()
 	cover := a.npCover(cols)
 	coverLines := strings.Split(cover, "\n")
-	left := append([]string{}, coverLines...)
-	left = append(left,
-		"",
-		"  "+titleStyle.Render(fits(a.current.Title, cols-2)),
-		"  "+dimStyle.Render(fits(a.current.Artist, cols-2)),
-		"  "+dimStyle.Render(state),
-	)
 
-	lyrW := 44
-	if avail := a.width - (cols + 2) - lyrW; avail < 12 {
-		lyrW = a.width - (cols + 2) - 12
+	left := append([]string{}, coverLines...)
+	left = append(left, "")
+	for _, l := range wrapText(a.current.Title, cols-2) {
+		left = append(left, "  "+titleStyle.Render(l))
+	}
+	for _, l := range wrapText(a.current.Artist, cols-2) {
+		left = append(left, "  "+dimStyle.Render(l))
+	}
+	left = append(left, "  "+dimStyle.Render(state), "")
+
+	// Transport buttons under the cover (clickable, same handlers as the bar).
+	playGlyph := "\u23f8"
+	if a.paused {
+		playGlyph = "\u25b6"
+	}
+	btns := "\u23ee  " + playGlyph + "  \u23ed"
+	btnPad := (cols - lipgloss.Width(btns)) / 2
+	if btnPad < 1 {
+		btnPad = 1
+	}
+	btnLine := strings.Repeat(" ", btnPad) + titleStyle.Render(btns)
+	btnIdx := len(left) // row index of the buttons inside the left column
+	left = append(left, btnLine)
+
+	lyrW := 46
+	if avail := a.width - (cols + 4) - lyrW; avail < 14 {
+		lyrW = a.width - (cols + 4) - 14
 		if lyrW < 20 {
 			lyrW = 20
 		}
 	}
-	right := a.lyricsWindow(7, lyrW)
+	right := a.lyricsWindow(9, lyrW)
 
 	gap := strings.TrimSuffix(strings.Repeat(strings.Repeat(" ", 8)+"\n", len(left)), "\n")
-	content := lipgloss.JoinHorizontal(lipgloss.Center,
+	content := lipgloss.JoinHorizontal(lipgloss.Top,
 		strings.Join(left, "\n"), gap, strings.Join(right, "\n"))
 	contentLines := strings.Split(content, "\n")
 
-	innerW := lipgloss.Width(content)
 	var lines []string
 	lines = append(lines, accentStyle.Render("\u266a NOW PLAYING"))
 	lines = append(lines, "")
 	lines = append(lines, contentLines...)
-	lines = append(lines, "", dimStyle.Render(" esc back \u00b7 L reload lyrics"))
+	lines = append(lines, "", dimStyle.Render(" esc back \u00b7 L reload lyrics \u00b7 space play/pause \u00b7 n/p skip"))
 
-	boxW := innerW + 4
-	var b strings.Builder
-	b.WriteString(accentStyle.Render("\u250c"+strings.Repeat("\u2500", boxW-2)+"\u2510") + "\n")
+	// No border: the plain block is centered on screen; the offset is kept so
+	// the transport buttons get real click zones.
+	bw := 0
 	for _, l := range lines {
-		pad := innerW - lipgloss.Width(l)
-		if pad < 0 {
-			pad = 0
+		if w := lipgloss.Width(l); w > bw {
+			bw = w
 		}
-		b.WriteString(accentStyle.Render("\u2502") + " " + l + strings.Repeat(" ", pad) + " " + accentStyle.Render("\u2502") + "\n")
 	}
-	b.WriteString(accentStyle.Render("\u2514" + strings.Repeat("\u2500", boxW-2) + "\u2518"))
-	return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, b.String())
+	bh := len(lines)
+	ox := (a.width - bw) / 2
+	if ox < 1 {
+		ox = 1
+	}
+	oy := (a.height - bh) / 2
+	if oy < 0 {
+		oy = 0
+	}
+
+	btnY := oy + 2 + btnIdx // header + blank + content offset
+	bx := ox + btnPad
+	a.addClick(bx-2, btnY, bx+2, btnY+1, ckBtnPrev, 0)
+	a.addClick(bx+2, btnY, bx+6, btnY+1, ckBtnPlay, 0)
+	a.addClick(bx+6, btnY, bx+11, btnY+1, ckBtnNext, 0)
+
+	block := strings.Join(lines, "\n")
+	return lipgloss.Place(a.width, a.height, lipgloss.Center, lipgloss.Center, block)
 }
 
 // npCols returns the cover width (in cells) used on the Now Playing screen.
+// Bigger than before (was 32 max); the largest tier only kicks in when the
+// terminal is tall enough to fit the whole block.
 func (a *App) npCols() int {
-	cols := 32
-	if a.height < 27 || a.width < 96 {
-		cols = 24
+	switch {
+	case a.height >= 34 && a.width >= 108:
+		return 40
+	case a.height >= 28 && a.width >= 96:
+		return 32
+	default:
+		return 24
 	}
-	return cols
 }
 
 // npCover returns the big Now Playing cover, falling back to a placeholder
@@ -775,28 +810,97 @@ func (a *App) lyricsWindow(rows, w int) []string {
 		return out
 	}
 	active := a.activeLyricIdx()
-	start := 0
+	// Long lines are wrapped (never cut off); remember which lyric each
+	// wrapped row belongs to so highlighting survives the wrap.
+	type wrow struct {
+		idx  int // lyric line index
+		part int // wrapped-part index within the lyric line
+		text string
+	}
+	var wrows []wrow
+	for i, l := range a.lyrics {
+		parts := wrapText(l.Text, w-2)
+		for pi, p := range parts {
+			wrows = append(wrows, wrow{idx: i, part: pi, text: p})
+		}
+	}
+	activeRow := -1
 	if active >= 0 {
-		start = active - mid
+		for j, r := range wrows {
+			if r.idx == active {
+				activeRow = j
+				break
+			}
+		}
+	}
+	start := 0
+	if activeRow >= 0 {
+		start = activeRow - mid
+	}
+	if max := len(wrows) - rows; start > max {
+		start = max
 	}
 	if start < 0 {
 		start = 0
 	}
 	activeSty := accentStyle.Copy().Bold(true)
 	for i := 0; i < rows; i++ {
-		idx := start + i
-		if idx < 0 || idx >= len(a.lyrics) {
+		j := start + i
+		if j >= len(wrows) {
 			continue
 		}
-		text := fits(a.lyrics[idx].Text, w-2)
+		r := wrows[j]
+		text := r.text
+		if r.idx == active && r.part == 0 {
+			text = "\u266a " + text
+		}
 		switch {
-		case idx == active:
-			out[i] = activeSty.Render("\u266a " + text)
-		case active >= 0 && idx < active:
+		case r.idx == active:
+			out[i] = activeSty.Render(text)
+		case active >= 0 && r.idx < active:
 			out[i] = titleStyle.Render(text)
 		default:
 			out[i] = dimStyle.Render(text)
 		}
+	}
+	return out
+}
+
+// wrapText word-wraps s to at most w cells per line. Words longer than w are
+// hard-broken; nothing is ever discarded, unlike fits().
+func wrapText(s string, w int) []string {
+	if w < 8 {
+		w = 8
+	}
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return []string{""}
+	}
+	var out []string
+	cur := ""
+	for _, word := range strings.Fields(s) {
+		for lipgloss.Width(word) > w {
+			if cur != "" {
+				out = append(out, cur)
+				cur = ""
+			}
+			r := []rune(word)
+			out = append(out, string(r[:w]))
+			word = string(r[w:])
+		}
+		if cur == "" {
+			cur = word
+			continue
+		}
+		if lipgloss.Width(cur)+1+lipgloss.Width(word) <= w {
+			cur += " " + word
+		} else {
+			out = append(out, cur)
+			cur = word
+		}
+	}
+	if cur != "" {
+		out = append(out, cur)
 	}
 	return out
 }

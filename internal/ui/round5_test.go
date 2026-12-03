@@ -180,3 +180,67 @@ func TestLowercaseLNavigatesGrid(t *testing.T) {
 		t.Fatalf("lowercase l must move grid cursor right, got %d", m.(*App).albumCursor)
 	}
 }
+
+func TestNowPlayingNoBorderWithButtons(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.width, a.height = 120, 40
+	a.showLogin = false
+	a.view = viewNowPlaying
+	a.current = &subsonic.Song{ID: "s", Title: "T", Artist: "A", Duration: 100}
+	a.queue = []subsonic.Song{*a.current, {ID: "s2", Title: "T2", Duration: 50}}
+	a.queuePos = 0
+	out := stripA(a.renderNowPlaying())
+	if strings.Contains(out, "┌") || strings.Contains(out, "│") {
+		t.Fatal("now playing must not draw a border")
+	}
+	if !strings.Contains(out, "⏮") || !strings.Contains(out, "⏭") {
+		t.Fatal("transport buttons missing")
+	}
+	var havePrev, havePlay, haveNext bool
+	for _, c := range a.clicks {
+		switch c.kind {
+		case ckBtnPrev:
+			havePrev = true
+		case ckBtnPlay:
+			havePlay = true
+		case ckBtnNext:
+			haveNext = true
+		}
+		if c.y0 < 0 || c.y1 > a.height || c.x0 < 0 || c.x1 > a.width {
+			t.Fatalf("button zone out of screen: [%d,%d)x[%d,%d)", c.x0, c.x1, c.y0, c.y1)
+		}
+	}
+	if !havePrev || !havePlay || !haveNext {
+		t.Fatal("transport button click zones not registered")
+	}
+}
+
+func TestNowPlayingLyricsWrappedNotTruncated(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.lyrics = []lrclib.Line{
+		{Time: 0, Text: "This is a very long lyric line that definitely will not fit into the lyrics column width at all"},
+	}
+	a.lyricsTrackID = "s1"
+	win := strings.Join(a.lyricsWindow(9, 40), "\n")
+	out := stripA(win)
+	for _, tail := range []string{"lyric", "column", "width"} {
+		if !strings.Contains(out, tail) {
+			t.Fatalf("long lyric line was cut off: missing %q in %q", tail, out)
+		}
+	}
+}
+
+func TestWrapText(t *testing.T) {
+	got := wrapText("one two three four five", 8)
+	joined := strings.Join(got, "|")
+	if joined != "one two|three|four|five" {
+		t.Fatalf("wrapText = %q", joined)
+	}
+	long := wrapText(strings.Repeat("x", 25), 10)
+	if len(long) != 3 {
+		t.Fatalf("hard break failed: %v", long)
+	}
+	if got := wrapText("", 20); len(got) != 1 || got[0] != "" {
+		t.Fatalf("empty wrap = %v", got)
+	}
+}
