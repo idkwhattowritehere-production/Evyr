@@ -19,6 +19,7 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 - **Discord Rich Presence** — shows "Listening to Evyr" with the current track and artist, a live progress timestamp, the client version on the icon tooltip and a "Get Evyr" button (works when Discord is running)
 - **Scrobbling** — reports "now playing" to Navidrome when a track starts and records the play when it finishes (play counts, last.fm scrobbling via Navidrome work as usual)
 - **Mouse support** — click sidebar, album/song cards, theme list, player buttons; scroll with the wheel
+- **Runs as `evyr`** — one static binary: install it once (`make install` or the install script) and launch it by typing `evyr` in any terminal
 
 ## Screenshots
 
@@ -43,6 +44,40 @@ make build && ./evyr
 
 Linux audio output uses ALSA; on minimal systems install `libasound2-dev` (Debian/Ubuntu)
 or `alsa-lib-devel` (Fedora) before building.
+
+### Console command
+
+Evyr is a single self-contained binary, so it becomes a console command as soon as
+that binary is on your `PATH` — then you can just type `evyr` in any terminal and
+the interface opens.
+
+**Linux** — either build and install from source:
+
+```bash
+make install                  # -> /usr/local/bin (needs root)
+make install PREFIX=~/.local  # -> ~/.local/bin (no root required)
+```
+
+or download the latest release binary automatically:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/idkwhattowritehere-production/Evyr/main/scripts/install.sh | sh
+```
+
+(installs to `~/.local/bin`; add `--system` for `/usr/local/bin`. If `~/.local/bin`
+is not on your `PATH`, the script prints the exact `export PATH=...` line to add
+to your shell profile.)
+
+**Windows** — put `evyr.exe` into a folder that is on your `PATH`, e.g. create
+`%USERPROFILE%\bin`, copy `evyr.exe` there and add it to your user `PATH`:
+
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\bin"
+Copy-Item .\evyr.exe "$env:USERPROFILE\bin"
+[Environment]::SetEnvironmentVariable("Path", "$env:Path;$env:USERPROFILE\bin", "User")
+```
+
+Restart the terminal, and `evyr` works in cmd, PowerShell and Windows Terminal.
 
 ## Usage
 
