@@ -704,6 +704,14 @@ func (a *App) renderNowPlaying() string {
 		}
 	}
 	right := a.lyricsWindow(11, lyrW)
+	// Pad the lyrics column to exactly lyrW cells: a wide active line must not
+	// change the block width, or the centered layout (and the cover with it)
+	// would shift sideways as the song plays.
+	for i, r := range right {
+		if pad := lyrW - lipgloss.Width(r); pad > 0 {
+			right[i] = r + strings.Repeat(" ", pad)
+		}
+	}
 
 	gap := strings.TrimSuffix(strings.Repeat(strings.Repeat(" ", 8)+"\n", len(left)), "\n")
 	content := lipgloss.JoinHorizontal(lipgloss.Center,

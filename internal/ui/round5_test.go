@@ -283,3 +283,34 @@ func TestNowPlayingProgressBar(t *testing.T) {
 		t.Fatal("progress bar missing")
 	}
 }
+
+func TestNowPlayingLayoutStableWithLongLyrics(t *testing.T) {
+	newApp := func(lyr string) *App {
+		a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+		a.width, a.height = 120, 40
+		a.showLogin = false
+		a.view = viewNowPlaying
+		a.current = &subsonic.Song{ID: "s", Title: "T", Artist: "A", Duration: 100}
+		a.lyrics = []lrclib.Line{{Time: 0, Text: lyr}, {Time: 5, Text: "next"}}
+		a.lyricsTrackID = "s1"
+		a.position = 1 * time.Second
+		return a
+	}
+	indent := func(a *App) int {
+		out := stripA(a.renderNowPlaying())
+		for _, line := range strings.Split(out, "\n") {
+			if strings.TrimSpace(line) == "T" {
+				return len(line) - len(strings.TrimLeft(line, " "))
+			}
+		}
+		return -1
+	}
+	short := indent(newApp("hi"))
+	long := indent(newApp(strings.Repeat("word ", 24)))
+	if short < 0 || long < 0 {
+		t.Fatal("title line not found in render")
+	}
+	if short != long {
+		t.Fatalf("cover shifts when a long lyric line plays: short=%d long=%d", short, long)
+	}
+}
