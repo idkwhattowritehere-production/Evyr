@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-const userAgent = "navidrome-tui (https://github.com/idkwhattowritehere-production/navidrome-tui)"
+const userAgent = "evyr (https://github.com/idkwhattowritehere-production/Evyr)"
 
 type Line struct {
 	Time time.Duration

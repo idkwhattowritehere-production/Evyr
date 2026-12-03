@@ -1,4 +1,4 @@
-# ♫ Navidrome TUI
+# ♫ Evyr
 
 A Spotify-like terminal user interface client for [Navidrome](https://www.navidrome.org)
 (and any Subsonic-compatible server: Airsonic, Gonic, etc.).
@@ -7,7 +7,7 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 
 ## Features
 
-- **Connect by URL** — paste your Navidrome server link, username and password on first run (saved to `~/.config/navidrome-tui/config.json`)
+- **Connect by URL** — paste your Navidrome server link, username and password on first run (saved to `~/.config/evyr/config.json`)
 - **Spotify-style layout** — sidebar navigation, album grid with **cover art rendered in truecolor**, track lists, and an always-visible player bar
 - **Playback** — native audio output (no external players required), pause/resume, next/prev, seek, software volume, shuffle and repeat (off/all/one)
 - **Streaming with transcoding** — streams mp3 (`format=mp3`, 320 kbps) so any source format works; seeking uses HTTP Range requests for mp3 sources (server-side `timeOffset` as fallback)
@@ -15,11 +15,10 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 - **Sorting** — `ctrl+t` opens a centered modal to pick a sort order for the current tab
 - **Themes** — built-in presets: spotify, gruvbox, dracula, github, everforest, material, matrix, nord, tokyonight, plus a **custom theme** editor (pick background and accent from swatches, readable colors are derived automatically)
 - **Now Playing screen** — press `L` for a full-screen view: cover, title and artist on the left, **synced lyrics from LRCLIB** on the right with a karaoke-style highlighted line that stays centered as the song plays (plain, unsynced lyrics supported too)
-- **System media integration** — on Linux the app registers as an MPRIS2 player (control playback from your desktop media menu); on Windows it registers as a **system media source (SMTC)**: it appears in the volume flyout / media overlay as "Navidrome TUI" with playback buttons, track title/artist/album, a cover-art thumbnail and a seek bar, and hardware media keys work globally (plain hotkeys as fallback if SMTC is unavailable)
-- **Discord Rich Presence** — shows "Listening to Navidrome TUI" with the current track and artist, a live progress timestamp, the client version on the icon tooltip and a "Get Navidrome TUI" button (works when Discord is running)
+- **System media integration** — on Linux the app registers as an MPRIS2 player (control playback from your desktop media menu); on Windows it registers as a **system media source (SMTC)**: it appears in the volume flyout / media overlay as "Evyr" with playback buttons, track title/artist/album, a cover-art thumbnail and a seek bar, and hardware media keys work globally (plain hotkeys as fallback if SMTC is unavailable)
+- **Discord Rich Presence** — shows "Listening to Evyr" with the current track and artist, a live progress timestamp, the client version on the icon tooltip and a "Get Evyr" button (works when Discord is running)
 - **Scrobbling** — reports "now playing" to Navidrome when a track starts and records the play when it finishes (play counts, last.fm scrobbling via Navidrome work as usual)
 - **Mouse support** — click sidebar, album/song cards, theme list, player buttons; scroll with the wheel
-- **Scrobbling** — plays are submitted to the server
 
 ## Screenshots
 
@@ -32,14 +31,14 @@ A Spotify-like terminal user interface client for [Navidrome](https://www.navidr
 
 ## Install
 
-Ready-to-use binaries are published on the [releases page](https://github.com/idkwhattowritehere-production/navidrome-tui/releases) —
-`navidrome-tui.exe` for Windows and `navidrome-tui` for Linux. Every tagged version
+Ready-to-use binaries are published on the [releases page](https://github.com/idkwhattowritehere-production/Evyr/releases) —
+`evyr.exe` for Windows and `evyr` for Linux. Every tagged version
 (e.g. `v0.1.2`) is built automatically by GitHub Actions.
 
 Or build from source — requires Go 1.22+ and a C compiler (gcc/clang); audio uses bundled miniaudio via cgo:
 
 ```bash
-make build && ./navidrome-tui
+make build && ./evyr
 ```
 
 Linux audio output uses ALSA; on minimal systems install `libasound2-dev` (Debian/Ubuntu)
@@ -47,7 +46,7 @@ or `alsa-lib-devel` (Fedora) before building.
 
 ## Usage
 
-Run `navidrome-tui`, then:
+Run `evyr`, then:
 
 1. Paste your server URL (e.g. `http://navidrome.local:4533`), username and password
 2. Press `enter` to connect

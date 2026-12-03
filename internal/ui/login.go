@@ -99,7 +99,7 @@ func (f *loginForm) view(width int) string {
 	title := lipgloss.NewStyle().
 		Bold(true).
 		Foreground(lipgloss.AdaptiveColor{Light: "#1DB954", Dark: "#1DB954"}).
-		Render("♫  Navidrome TUI")
+		Render("♫  Evyr")
 	sub := lipgloss.NewStyle().Foreground(dimColor).Render("Connect to your Navidrome / Subsonic server")
 
 	var b strings.Builder

@@ -7,8 +7,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/lrclib"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
+	"github.com/idkwhattowritehere-production/Evyr/internal/lrclib"
+	"github.com/idkwhattowritehere-production/Evyr/internal/subsonic"
 )
 
 func TestSetCustomColorsDarkBackground(t *testing.T) {

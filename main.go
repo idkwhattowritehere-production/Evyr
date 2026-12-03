@@ -6,12 +6,12 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/config"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/discord"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/media"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/player"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/ui"
+	"github.com/idkwhattowritehere-production/Evyr/internal/config"
+	"github.com/idkwhattowritehere-production/Evyr/internal/discord"
+	"github.com/idkwhattowritehere-production/Evyr/internal/media"
+	"github.com/idkwhattowritehere-production/Evyr/internal/player"
+	"github.com/idkwhattowritehere-production/Evyr/internal/subsonic"
+	"github.com/idkwhattowritehere-production/Evyr/internal/ui"
 )
 
 func main() {

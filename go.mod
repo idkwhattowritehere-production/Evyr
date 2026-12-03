@@ -1,4 +1,4 @@
-module github.com/idkwhattowritehere-production/navidrome-tui
+module github.com/idkwhattowritehere-production/Evyr
 
 go 1.27.2
 

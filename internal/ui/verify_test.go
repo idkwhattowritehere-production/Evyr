@@ -10,7 +10,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
+	"github.com/idkwhattowritehere-production/Evyr/internal/subsonic"
 )
 
 func stripA(s string) string {

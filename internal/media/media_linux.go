@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	busName    = "org.mpris.MediaPlayer2.navidrome-tui"
+	busName    = "org.mpris.MediaPlayer2.evyr"
 	objectPath = "/org/mpris/MediaPlayer2"
 	ifaceRoot  = "org.mpris.MediaPlayer2"
 	ifacePlay  = "org.mpris.MediaPlayer2.Player"
@@ -49,8 +49,8 @@ func (p *mprisPlayer) Quit() *dbus.Error               { return nil }
 func (p *mprisPlayer) CanQuit() bool                   { return false }
 func (p *mprisPlayer) CanRaise() bool                  { return false }
 func (p *mprisPlayer) HasTrackList() bool              { return false }
-func (p *mprisPlayer) DesktopEntry() string            { return "navidrome-tui" }
-func (p *mprisPlayer) Identity() string                { return "Navidrome TUI" }
+func (p *mprisPlayer) DesktopEntry() string            { return "evyr" }
+func (p *mprisPlayer) Identity() string                { return "Evyr" }
 func (p *mprisPlayer) Fullscreen() (bool, *dbus.Error) { return false, nil }
 func (p *mprisPlayer) SupportedMimeTypes() []string    { return nil }
 func (p *mprisPlayer) SupportedUriSchemes() []string   { return nil }

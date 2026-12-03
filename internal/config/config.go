@@ -23,7 +23,7 @@ func Dir() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(base, "navidrome-tui"), nil
+	return filepath.Join(base, "evyr"), nil
 }
 
 func Path() (string, error) {
@@ -41,13 +41,31 @@ func Load() (*Config, error) {
 	}
 	data, err := os.ReadFile(p)
 	if err != nil {
-		return nil, err
+		// Migration: the app was called navidrome-tui before the rebrand;
+		// fall back to the old location so users keep their settings.
+		if lp, lerr := legacyPath(); lerr == nil {
+			if ld, lerr2 := os.ReadFile(lp); lerr2 == nil {
+				data, err = ld, nil
+			}
+		}
+		if err != nil {
+			return nil, err
+		}
 	}
 	var c Config
 	if err := json.Unmarshal(data, &c); err != nil {
 		return nil, err
 	}
 	return &c, nil
+}
+
+// legacyPath is the config location used before the Evyr rebrand.
+func legacyPath() (string, error) {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(base, "navidrome-tui", "config.json"), nil
 }
 
 func Save(c *Config) error {

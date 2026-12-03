@@ -1,4 +1,4 @@
-BINARY := navidrome-tui
+BINARY := evyr
 LDFLAGS := -s -w
 
 .PHONY: build test vet fmt run clean

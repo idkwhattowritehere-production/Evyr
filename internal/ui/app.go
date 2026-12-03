@@ -13,11 +13,11 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/config"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/lrclib"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/media"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/player"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
+	"github.com/idkwhattowritehere-production/Evyr/internal/config"
+	"github.com/idkwhattowritehere-production/Evyr/internal/lrclib"
+	"github.com/idkwhattowritehere-production/Evyr/internal/media"
+	"github.com/idkwhattowritehere-production/Evyr/internal/player"
+	"github.com/idkwhattowritehere-production/Evyr/internal/subsonic"
 )
 
 type viewKind int

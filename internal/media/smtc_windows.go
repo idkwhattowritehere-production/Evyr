@@ -122,7 +122,7 @@ func smtcStart(getState func() State, cb func(action string)) bool {
 	// it BEFORE any window/COM work: the media flyout resolves the app
 	// label through HKCU\Software\Classes\AppUserModelId\<AUMID>, and the
 	// shell only honors the AUMID set before the first window exists.
-	if aumid, err := syscall.UTF16PtrFromString("navidrome.tui"); err == nil {
+	if aumid, err := syscall.UTF16PtrFromString("evyr.tui"); err == nil {
 		procSetAUMID.Call(uintptr(unsafe.Pointer(aumid)))
 	}
 	registerAUMIDName()
@@ -501,19 +501,23 @@ func smtcInvoke(this, sender, args uintptr) uintptr {
 }
 
 // registerAUMIDName writes the friendly app name (and icon) for the
-// navidrome.tui AUMID. The shell reads the NAMED value "DisplayName" here
+// evyr.tui AUMID. The shell reads the NAMED value "DisplayName" here
 // when labeling the app in the media flyout; the default (unnamed) value
 // alone is only honored for toast notifications, which is why v0.1.10 still
 // showed "Unknown app".
 func registerAUMIDName() {
+	// Remove the pre-rebrand identity so it doesn't linger in the flyout.
+	_ = registry.DeleteKey(registry.CURRENT_USER,
+		`Software\Classes\AppUserModelId\navidrome.tui`)
+
 	k, _, err := registry.CreateKey(registry.CURRENT_USER,
-		`Software\Classes\AppUserModelId\navidrome.tui`, registry.SET_VALUE)
+		`Software\Classes\AppUserModelId\evyr.tui`, registry.SET_VALUE)
 	if err != nil {
 		return
 	}
 	defer k.Close()
-	_ = k.SetStringValue("DisplayName", "Navidrome TUI")
-	_ = k.SetStringValue("", "Navidrome TUI") // default value kept for toasts
+	_ = k.SetStringValue("DisplayName", "Evyr")
+	_ = k.SetStringValue("", "Evyr") // default value kept for toasts
 	if exe := exePath(); exe != "" {
 		_ = k.SetStringValue("IconUri", exe)
 	}
@@ -555,7 +559,7 @@ func smtcWindow() uintptr {
 		lpszMenuName  uintptr
 		lpszClassName uintptr
 	}
-	cls, err := syscall.UTF16PtrFromString("navidrome-tui-media")
+	cls, err := syscall.UTF16PtrFromString("evyr-media")
 	if err != nil {
 		return 0
 	}
@@ -564,7 +568,7 @@ func smtcWindow() uintptr {
 	if atom == 0 {
 		return 0
 	}
-	title, _ := syscall.UTF16PtrFromString("navidrome-tui")
+	title, _ := syscall.UTF16PtrFromString("evyr")
 	wnd, _, _ := procCreateWindow.Call(0, uintptr(unsafe.Pointer(cls)),
 		uintptr(unsafe.Pointer(title)), 0, 0, 0, 0, 0, 0, 0, 0, 0)
 	smtc.dummyWnd = wnd

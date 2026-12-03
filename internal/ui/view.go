@@ -2,7 +2,7 @@ package ui
 
 import (
 	"fmt"
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/subsonic"
+	"github.com/idkwhattowritehere-production/Evyr/internal/subsonic"
 	"strings"
 	"time"
 

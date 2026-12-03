@@ -1,7 +1,7 @@
 // Package discord implements Discord Rich Presence for the client: it shows
-// "Listening to Navidrome TUI" with the current track, artist, a live
-// progress timestamp, the client version as the large-image tooltip and a
-// "Get Navidrome TUI" button. It speaks the Discord IPC protocol (local
+// "Listening to Evyr" with the current track, artist, a live progress
+// timestamp, a "Terminal client for Subsonic API servers" icon tooltip and a
+// "Get Evyr" button. It speaks the Discord IPC protocol (local
 // socket / named pipe) directly — no external dependencies.
 package discord
 
@@ -12,13 +12,11 @@ import (
 	"io"
 	"os"
 	"time"
-
-	"github.com/idkwhattowritehere-production/navidrome-tui/internal/version"
 )
 
 const (
 	clientID = "1577729975014924438"
-	repoURL  = "https://github.com/idkwhattowritehere-production/navidrome-tui"
+	repoURL  = "https://github.com/idkwhattowritehere-production/Evyr"
 )
 
 // Info is the playback snapshot the UI provides for the presence update.
@@ -117,16 +115,16 @@ func buildActivity(in Info) (string, any) {
 		end = time.Now().Add(rem).UnixMilli()
 	}
 	activity := map[string]any{
-		"name":    "Navidrome TUI",
+		"name":    "Evyr",
 		"type":    2, // LISTENING
 		"details": in.Title,
 		"state":   in.Artist,
 		"assets": map[string]any{
 			"large_image": "icon",
-			"large_text":  "Navidrome TUI v" + version.Version,
+			"large_text":  "Terminal client for Subsonic API servers",
 		},
 		"buttons": []map[string]string{
-			{"label": "Get Navidrome TUI", "url": repoURL},
+			{"label": "Get Evyr", "url": repoURL},
 		},
 		"instance": false,
 	}
@@ -235,7 +233,7 @@ func logErr(format string, args ...any) {
 }
 
 func logPath() string {
-	name := "navidrome-tui.log"
+	name := "evyr.log"
 	for _, dir := range []string{os.Getenv("TEMP"), os.Getenv("TMP"), os.TempDir()} {
 		if dir != "" {
 			return dir + string(os.PathSeparator) + name

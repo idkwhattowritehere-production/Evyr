@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	clientName  = "navidrome-tui"
+	clientName  = "evyr"
 	apiVersion  = "1.16.1"
 	coverPx     = 300
 	defaultBR   = 320
