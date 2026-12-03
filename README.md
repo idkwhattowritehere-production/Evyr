@@ -1,4 +1,5 @@
-# ♫ Evyr
+#[Logo](https://raw.githubusercontent.com/Darknife339/just-pictures/refs/heads/main/logo.png)
+#♫ Evyr
 
 A Spotify-like terminal user interface client for [Navidrome](https://www.navidrome.org)
 (and any Subsonic-compatible server: Airsonic, Gonic, etc.).
