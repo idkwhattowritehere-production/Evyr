@@ -1,6 +1,7 @@
 // Package discord implements Discord Rich Presence for the client: it shows
 // "Listening to Evyr" with the current track, artist, a live progress
-// timestamp, a "Terminal client for Subsonic API servers" icon tooltip and a
+// timestamp, a profile progress bar while playing, an "Evyr v<version>" icon
+// tooltip and a
 // "Get Evyr" button. It speaks the Discord IPC protocol (local
 // socket / named pipe) directly — no external dependencies.
 package discord
@@ -132,13 +133,22 @@ func buildActivity(in Info) (string, any) {
 	if !in.Playing || in.Title == "" {
 		return "off", nil // cleared once, then sig matches and no resend
 	}
-	var end int64
+	// Discord renders the profile progress bar only when BOTH start and end
+	// are present; end alone shows a plain countdown. So while the music is
+	// playing (not paused) send start = now - position and end = now + rest.
+	var start, end int64
 	if !in.Paused && in.Duration > 0 {
-		rem := in.Duration - in.Position
+		now := time.Now()
+		pos := in.Position
+		if pos < 0 {
+			pos = 0
+		}
+		rem := in.Duration - pos
 		if rem < 0 {
 			rem = 0
 		}
-		end = time.Now().Add(rem).UnixMilli()
+		start = now.Add(-pos).UnixMilli()
+		end = now.Add(rem).UnixMilli()
 	}
 	largeImage, largeText := largeAsset()
 	activity := map[string]any{
@@ -158,7 +168,7 @@ func buildActivity(in Info) (string, any) {
 		"instance": false,
 	}
 	if end > 0 {
-		activity["timestamps"] = map[string]any{"end": end}
+		activity["timestamps"] = map[string]any{"start": start, "end": end}
 	}
 	// 10s buckets on the end timestamp keep updates rare but correct drift
 	// after seeks; play/pause/track/cover changes change the signature instantly.

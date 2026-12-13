@@ -30,8 +30,8 @@ func TestCoverDisabledKeepsStaticIcon(t *testing.T) {
 	if assets["large_image"] != "icon" {
 		t.Errorf("large_image = %v, want icon", assets["large_image"])
 	}
-	if assets["large_text"] != "Terminal client for Subsonic API servers" {
-		t.Errorf("large_text = %v", assets["large_text"])
+	if assets["large_text"] != "Evyr v"+version.Version {
+		t.Errorf("large_text = %v, want Evyr v%s", assets["large_text"], version.Version)
 	}
 }
 

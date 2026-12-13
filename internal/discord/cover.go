@@ -279,17 +279,18 @@ func coverTeardown() {
 }
 
 // largeAsset returns what to put into assets.large_image plus the tooltip
-// text. With the BETA cover feature on, the tooltip is "Evyr v<version>";
-// without a successfully uploaded cover it falls back to the static icon.
+// text. The tooltip is always "Evyr v<version>"; with the BETA cover feature
+// on, the large asset is the relayed track cover (falling back to the static
+// icon until an upload succeeds).
 func largeAsset() (string, string) {
+	tooltip := "Evyr v" + version.Version
 	if coverEnabled() {
 		coverMu.Lock()
 		u := coverURL
 		coverMu.Unlock()
 		if u != "" {
-			return u, "Evyr v" + version.Version
+			return u, tooltip
 		}
-		return "icon", "Evyr v" + version.Version
 	}
-	return "icon", "Terminal client for Subsonic API servers"
+	return "icon", tooltip
 }

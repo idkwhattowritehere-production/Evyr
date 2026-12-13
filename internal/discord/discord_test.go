@@ -171,6 +171,10 @@ func TestEndToEndPresence(t *testing.T) {
 	if ts == nil || ts["end"] == nil {
 		t.Errorf("timestamps = %v", act["timestamps"])
 	}
+	// the profile progress bar requires both start and end
+	if ts == nil || ts["start"] == nil {
+		t.Errorf("playing activity must carry a start timestamp: %v", act["timestamps"])
+	}
 }
 
 func TestHandshakeRejected(t *testing.T) {
