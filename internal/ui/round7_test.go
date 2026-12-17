@@ -131,3 +131,71 @@ func TestPlaylistButtonsRenderAndClick(t *testing.T) {
 	}
 	_ = tea.Quit // keep tea import used
 }
+
+// Bug: pressing `s` AFTER starting playback (queue built as a tail) must
+// rebuild the queue from the FULL source list, not just shuffle the tail.
+func TestToggleShuffleRebuildsFullList(t *testing.T) {
+	a := NewApp(nil, nil, nil, nil)
+	a.view = viewAlbumDetail
+	a.songs = mkSongs(63)
+	// play track #40 with shuffle OFF -> queue is a 23-track tail
+	a.songCursor = 40
+	_ = a.playFromList()
+	if len(a.queue) != 23 {
+		t.Fatalf("precondition: queue len = %d, want 23", len(a.queue))
+	}
+	a.current = &a.songs[40] // playQueue is a no-op without a player; set it directly
+	// now toggle shuffle on while track #40 plays
+	a.toggleShuffle()
+	if !a.shuffle {
+		t.Fatal("shuffle flag must be on")
+	}
+	if len(a.queue) != 63 {
+		t.Fatalf("after `s` queue len = %d, want 63 (whole playlist)", len(a.queue))
+	}
+	if a.queue[0].ID != a.songs[40].ID {
+		t.Fatalf("current track must stay first, got %s", a.queue[0].ID)
+	}
+	seen := map[string]bool{}
+	for _, s := range a.queue {
+		if seen[s.ID] {
+			t.Fatalf("duplicate %s", s.ID)
+		}
+		seen[s.ID] = true
+	}
+}
+
+// "Shuffle and play" must also turn the global shuffle mode ON, so tracks
+// picked later keep queueing the whole (shuffled) list.
+func TestShuffleAndPlayEnablesShuffleMode(t *testing.T) {
+	a := NewApp(nil, subsonic.New("http://localhost", "u", "p"), nil, nil)
+	a.songs = mkSongs(63)
+	a.shuffle = false
+	m, _ := a.dispatchClick(click{kind: ckPlShuffle})
+	_ = m
+	if !a.shuffle {
+		t.Fatal("Shuffle and play must enable shuffle mode")
+	}
+	if len(a.queue) != 63 || a.queuePos < 0 || a.queuePos >= 63 {
+		t.Fatalf("queue len=%d pos=%d", len(a.queue), a.queuePos)
+	}
+	// picking any other track afterwards must still queue the whole list
+	a.view = viewAlbumDetail
+	a.songCursor = 10
+	_ = a.playFromList()
+	if len(a.queue) != 63 {
+		t.Fatalf("queue after later pick = %d, want 63", len(a.queue))
+	}
+}
+
+// toggling `s` with nothing playing just flips the flag (unchanged behavior)
+func TestToggleShuffleIdle(t *testing.T) {
+	a := NewApp(nil, nil, nil, nil)
+	a.toggleShuffle()
+	if !a.shuffle {
+		t.Fatal("flag must flip with empty queue")
+	}
+	if len(a.queue) != 0 {
+		t.Fatal("no queue should be built while idle")
+	}
+}

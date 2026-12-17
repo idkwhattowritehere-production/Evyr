@@ -871,6 +871,26 @@ func (a *App) seek(delta time.Duration) tea.Cmd {
 
 func (a *App) toggleShuffle() {
 	a.shuffle = !a.shuffle
+	// Turning shuffle ON mid-playback: rebuild the queue from the FULL source
+	// list (playlist/album/all tracks), not from the tail the queue happened
+	// to be built from — otherwise part of the list is silently missing.
+	if a.shuffle && a.current != nil {
+		if list, idx := a.sourceListForCurrent(); len(list) > 1 && idx >= 0 {
+			rest := make([]subsonic.Song, 0, len(list)-1)
+			for i, s := range list {
+				if i != idx {
+					rest = append(rest, s)
+				}
+			}
+			rand.Shuffle(len(rest), func(i, j int) {
+				rest[i], rest[j] = rest[j], rest[i]
+			})
+			a.queue = append([]subsonic.Song{list[idx]}, rest...)
+			a.queuePos = 0
+			a.setStatus("Shuffle on — %d tracks queued", len(a.queue))
+			return
+		}
+	}
 	if len(a.queue) < 3 {
 		a.setStatus("Shuffle %s", onOff(a.shuffle))
 		return
@@ -887,6 +907,27 @@ func (a *App) toggleShuffle() {
 	a.queue = queue
 	a.queuePos = 0
 	a.setStatus("Shuffle %s", onOff(a.shuffle))
+}
+
+// sourceListForCurrent finds the full track list the currently playing song
+// belongs to (the view's list first, then any other known list).
+func (a *App) sourceListForCurrent() ([]subsonic.Song, int) {
+	if a.current == nil {
+		return nil, -1
+	}
+	var candidates [][]subsonic.Song
+	if a.view == viewTracks {
+		candidates = append(candidates, a.allSongs)
+	}
+	candidates = append(candidates, a.songs, a.allSongs)
+	for _, list := range candidates {
+		for i, s := range list {
+			if s.ID == a.current.ID {
+				return list, i
+			}
+		}
+	}
+	return nil, -1
 }
 
 func onOff(b bool) string {
@@ -976,12 +1017,14 @@ func (a *App) playPlaylistOrdered() tea.Cmd {
 	return a.playQueue(0)
 }
 
-// playPlaylistShuffled shuffles the whole playlist and immediately starts a
-// random track from it (the "Shuffle and play" button).
+// playPlaylistShuffled turns shuffle mode ON, shuffles the whole playlist and
+// immediately starts a random track from it (the "Shuffle and play" button).
+// With shuffle mode on, any track picked later also queues the whole list.
 func (a *App) playPlaylistShuffled() tea.Cmd {
 	if len(a.songs) == 0 {
 		return nil
 	}
+	a.shuffle = true
 	q := append([]subsonic.Song{}, a.songs...)
 	rand.Shuffle(len(q), func(i, j int) { q[i], q[j] = q[j], q[i] })
 	a.queue = q
@@ -989,7 +1032,7 @@ func (a *App) playPlaylistShuffled() tea.Cmd {
 	if len(q) > 1 {
 		a.queuePos = rand.Intn(len(q))
 	}
-	a.setStatus("Shuffled %d tracks", len(q))
+	a.setStatus("Shuffle on — playing a random track of %d", len(q))
 	return a.playQueue(a.queuePos)
 }
 
