@@ -925,37 +925,72 @@ func (a *App) togglePause() {
 func (a *App) playFromList() tea.Cmd {
 	switch a.view {
 	case viewAlbumDetail:
-		if len(a.songs) == 0 {
-			return nil
-		}
-		start := a.songCursor
-		q := append([]subsonic.Song{}, a.songs[start:]...)
-		if a.repeat == repeatAll {
-			q = append(q, a.songs[:start]...)
-		}
-		a.queue = q
-		a.queuePos = 0
-		return a.playQueue(0)
+		return a.queueFrom(a.songs, a.songCursor)
 	case viewTracks:
-		if len(a.allSongs) == 0 || a.tracksCursor >= len(a.allSongs) {
-			return nil
-		}
-		q := append([]subsonic.Song{}, a.allSongs[a.tracksCursor:]...)
-		a.queue = q
-		a.queuePos = 0
-		return a.playQueue(0)
+		return a.queueFrom(a.allSongs, a.tracksCursor)
 	case viewSearch:
-		if len(a.songs) == 0 {
-			return nil
-		}
-		if a.songCursor < len(a.songs) {
-			q := append([]subsonic.Song{}, a.songs[a.songCursor:]...)
-			a.queue = q
-			a.queuePos = 0
-			return a.playQueue(0)
-		}
+		return a.queueFrom(a.songs, a.songCursor)
 	}
 	return nil
+}
+
+// queueFrom builds the play queue out of list starting at idx. With shuffle
+// on, the WHOLE list is queued (clicked track first, the rest shuffled) —
+// previously only the tracks after the clicked one were queued, which made
+// shuffled queues arbitrarily short. Without shuffle it queues from the
+// clicked track onward (wrapping around when repeat-all is on).
+func (a *App) queueFrom(list []subsonic.Song, idx int) tea.Cmd {
+	if len(list) == 0 || idx < 0 || idx >= len(list) {
+		return nil
+	}
+	if a.shuffle {
+		rest := make([]subsonic.Song, 0, len(list)-1)
+		for i, s := range list {
+			if i != idx {
+				rest = append(rest, s)
+			}
+		}
+		rand.Shuffle(len(rest), func(i, j int) { rest[i], rest[j] = rest[j], rest[i] })
+		a.queue = append([]subsonic.Song{list[idx]}, rest...)
+		a.queuePos = 0
+		return a.playQueue(0)
+	}
+	q := append([]subsonic.Song{}, list[idx:]...)
+	if a.repeat == repeatAll && idx > 0 {
+		q = append(q, list[:idx]...)
+	}
+	a.queue = q
+	a.queuePos = 0
+	return a.playQueue(0)
+}
+
+// playPlaylistOrdered queues the whole playlist in order and starts it from
+// the first track (the "Play playlist" button).
+func (a *App) playPlaylistOrdered() tea.Cmd {
+	if len(a.songs) == 0 {
+		return nil
+	}
+	a.queue = append([]subsonic.Song{}, a.songs...)
+	a.queuePos = 0
+	a.setStatus("Playing playlist from the start")
+	return a.playQueue(0)
+}
+
+// playPlaylistShuffled shuffles the whole playlist and immediately starts a
+// random track from it (the "Shuffle and play" button).
+func (a *App) playPlaylistShuffled() tea.Cmd {
+	if len(a.songs) == 0 {
+		return nil
+	}
+	q := append([]subsonic.Song{}, a.songs...)
+	rand.Shuffle(len(q), func(i, j int) { q[i], q[j] = q[j], q[i] })
+	a.queue = q
+	a.queuePos = 0
+	if len(q) > 1 {
+		a.queuePos = rand.Intn(len(q))
+	}
+	a.setStatus("Shuffled %d tracks", len(q))
+	return a.playQueue(a.queuePos)
 }
 
 func (a *App) switchView(v viewKind) tea.Cmd {
@@ -1630,6 +1665,10 @@ func (a *App) dispatchClick(c click) (tea.Model, tea.Cmd) {
 		update.OpenReleases()
 		a.updateOpen = false
 		return a, nil
+	case ckPlPlay:
+		return a, a.playPlaylistOrdered()
+	case ckPlShuffle:
+		return a, a.playPlaylistShuffled()
 	}
 	return a, nil
 }

@@ -32,6 +32,8 @@ const (
 	ckCheckUpd
 	ckUpdInstall
 	ckUpdLink
+	ckPlPlay
+	ckPlShuffle
 )
 
 type click struct {
@@ -651,6 +653,20 @@ func (a *App) renderDetail(h int) string {
 		}
 	}
 	b.WriteString(dimStyle.Render("  "+strings.Repeat("─", a.contentWidth()-4)) + "\n")
+
+	// Playlist detail: one-click "Play playlist" / "Shuffle and play" buttons.
+	if a.detailKind == "playlist" && len(a.songs) > 0 {
+		btn1 := accentStyle.Render("[ ▶ Play playlist ]")
+		btn2 := accentStyle.Render("[ 🔀 Shuffle and play ]")
+		// lipgloss.Height counts the trailing "\n", so it equals the 0-based
+		// row the buttons will land on (the leading "\n" adds a blank line).
+		row := lipgloss.Height(b.String())
+		b.WriteString("\n  " + btn1 + "  " + btn2 + "\n")
+		x := sidebarWidth + 2
+		a.addClick(x, row, x+lipgloss.Width(btn1), row+1, ckPlPlay, 0)
+		x += lipgloss.Width(btn1) + 2
+		a.addClick(x, row, x+lipgloss.Width(btn2), row+1, ckPlShuffle, 0)
+	}
 
 	if len(a.songs) == 0 {
 		b.WriteString(a.loadingLine())
